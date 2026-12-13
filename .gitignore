@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Datasets, renders and CAD (large; regenerate with the scripts in tools/)
+data/
+
+# Training output
+runs/
+*.pt
+*_results.json
+*_history.json
+
+# Editor / OS
+.vscode/
+.claude/
+Thumbs.db
+.DS_Store

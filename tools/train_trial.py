@@ -1,0 +1,78 @@
+"""Train and score the models from one of the two code versions, without touching them.
+
+Usage (from the project root):
+    python tools/train_trial.py --version regular --epochs 10
+    python tools/train_trial.py --version simple  --epochs 10 --models model1
+
+--version regular uses src/model, simple uses src/model/simple. Each version's own
+make_loader / train / evaluate are called, so this only chooses folders and epochs.
+Checkpoints and results go to runs/<version>/ (the versions' own scripts would both
+write model1_best.pt to the current folder and overwrite each other).
+
+Scores are on the synthetic validation set: there are no real test frames yet.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import torch
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--version", choices=["regular", "simple"], required=True)
+    p.add_argument("--epochs", type=int, default=10)
+    p.add_argument("--models", nargs="+", default=["model1", "model2"])
+    p.add_argument("--train", default="data/synth/train")
+    p.add_argument("--val", default="data/synth/val")
+    p.add_argument("--batch", type=int, default=32)
+    p.add_argument("--overfit-only", action="store_true", help="only run the one-batch bug check")
+    args = p.parse_args()
+
+    src = ROOT / "src" / "model" / ("simple" if args.version == "simple" else "")
+    sys.path.insert(0, str(src))
+    import shared
+    from model1 import Model1
+    from model2 import Model2
+    classes = {"model1": Model1, "model2": Model2}
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    out = ROOT / "runs" / args.version
+    out.mkdir(parents=True, exist_ok=True)
+    train_loader = shared.make_loader(str(ROOT / args.train), batch_size=args.batch, shuffle=True)
+    val_loader = shared.make_loader(str(ROOT / args.val), batch_size=args.batch)
+    fps_fn = getattr(shared, "benchmark_fps", None) or shared.measure_fps
+
+    for name in args.models:
+        torch.manual_seed(0)
+        model = classes[name]().to(device)
+        print(f"\n=== {args.version} {name} ===", flush=True)
+        if args.overfit_only:
+            shared.overfit_one_batch(model, val_loader, device)
+            continue
+        ckpt = str(out / f"{name}_best.pt")
+        t0 = time.time()
+        history = shared.train(model, train_loader, val_loader, device, epochs=args.epochs,
+                               lr=1e-3, ckpt=ckpt)
+        minutes = (time.time() - t0) / 60
+        model.load_state_dict(torch.load(ckpt, map_location=device))
+        metrics, records = shared.evaluate(model, val_loader, device)
+        metrics = {k: float(v) for k, v in metrics.items()}
+        metrics["fps"] = float(fps_fn(model, device))
+        metrics["train_minutes"] = minutes
+        # Recall by plate size (pixels between the light bars).
+        by_size = {}
+        for lo, hi in ((0, 12), (12, 30), (30, 80), (80, 1000)):
+            sel = [r for r in records if lo <= r["width"] < hi]
+            by_size[f"{lo}-{hi}px"] = dict(n=len(sel), recall=sum(r["matched"] for r in sel) / max(len(sel), 1))
+        print(json.dumps(metrics, indent=1), json.dumps(by_size), flush=True)
+        (out / f"{name}_results.json").write_text(json.dumps(
+            dict(epochs=args.epochs, history=history, val_metrics=metrics, recall_by_size=by_size), indent=1))
+
+
+if __name__ == "__main__":
+    main()

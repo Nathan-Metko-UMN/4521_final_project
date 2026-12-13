@@ -1,0 +1,9 @@
+# PyTorch wheels built for CUDA (PyPI only has CPU builds for Windows)
+--extra-index-url https://download.pytorch.org/whl/cu132
+
+torch
+torchvision
+opencv-python
+numpy
+matplotlib
+tqdm
