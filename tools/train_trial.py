@@ -3,6 +3,7 @@
 Usage (from the project root):
     python tools/train_trial.py --version regular --epochs 10
     python tools/train_trial.py --version simple  --epochs 10 --models model1
+    python tools/train_trial.py --version regular --models model1_large --run v4 --train data/synth4/train --val data/synth4/val
 
 --version regular uses src/model, simple uses src/model/simple. Each version's own
 make_loader / train / evaluate are called, so this only chooses folders and epochs.
@@ -41,6 +42,9 @@ def main():
     from model1 import Model1
     from model2 import Model2
     classes = {"model1": Model1, "model2": Model2}
+    if args.version == "regular":
+        from model1_large import Model1Large
+        classes["model1_large"] = Model1Large
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out = ROOT / "runs" / (args.run or args.version)

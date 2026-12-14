@@ -115,7 +115,7 @@ def score(a):
     else:
         def ours(net):
             return lambda images: net.decode(net(images.to(device)), 0.02)
-        nets = {m: ours(E.load_model(classes[m], a.run, m, device)) for m in ("model1", "model2")}
+        nets = {m: ours(E.load_model(classes[m], a.run, m, device)) for m in a.models}
     groups = {"synthetic val": [ROOT / "data" / a.synthetic / "val"], "dev": [E.REAL / g for g in E.SPLITS["dev"]],
               "dev_mixed": [E.REAL / g for g in E.SPLITS["dev_mixed"]]}
     results = {}
@@ -136,7 +136,9 @@ def score(a):
                 with (ROOT / "real_eval_log.csv").open("a", encoding="utf-8") as f:
                     f.write(f"{time.strftime('%Y-%m-%d %H:%M')},{a.run},{name},{split},0.5,{m['plates']},{m['ap']:.3f},{m['precision']:.3f},{m['recall']:.3f},{m['f1']:.3f}\n")
         print(f"{a.run} {name} average of dev and dev_mixed: {np.mean([results[f'{s}/{name}/ALL/0.5']['ap'] for s in ('dev', 'dev_mixed')]):.3f}", flush=True)
-    (ROOT / "runs" / a.run / "compare.json").write_text(json.dumps(results, indent=1))
+    file = ROOT / "runs" / a.run / "compare.json"
+    old = json.loads(file.read_text()) if file.exists() else {}
+    file.write_text(json.dumps({**old, **results}, indent=1))
 
 
 def main():
@@ -145,6 +147,7 @@ def main():
     p.add_argument("--run", required=True, help="folder under runs/")
     p.add_argument("--data", default="synth4", help="folder under data/")
     p.add_argument("--synthetic", default="synth4", help="score: whose validation images to use")
+    p.add_argument("--models", nargs="+", default=["model1", "model2"], help="score: which of our models")
     p.add_argument("--size", choices=list("nsmlx"), default="n")
     p.add_argument("--scratch", action="store_true", help="random starting weights instead of COCO ones")
     p.add_argument("--epochs", type=int, default=10)

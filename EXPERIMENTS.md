@@ -231,6 +231,22 @@ Limits: every run was made once. The chance range of 0.032 was measured on the a
 own two models, so it is only a rough guide here. YOLO also has its own loss, optimiser, and
 colour and scale augmentation, so the model is not the only difference.
 
+## Model 1 Large (2026-12-14)
+
+Question: is model 1 held back by its size? `src/model/model1_large.py` has 9.4 M parameters
+instead of 1.9 M: one more level (13 x 13, 512 channels), a residual block at three levels, and
+a matching step back up. Labels, loss, decoding, seed, epochs and training settings are those of
+model 1. It is trained from scratch on the version 4 images and, separately, on version 6.
+
+Rule, written before it was trained or scored: model 1 scores 0.790 with version 4 images (average
+of dev and dev_mixed). Three runs of model 1 that differed only in seed were up to 0.047 apart
+(version 3: 0.744, 0.717, 0.697). So:
+
+- Model 1 Large replaces model 1 only if it scores **above 0.837**.
+- If both image versions pass, the higher one is used, unless they are within 0.047 of each other.
+  Then version 4 is used, because version 6 was rejected.
+- Development footage only. Each is trained once.
+
 ## Timeline (2026-12-13)
 
 | Commit | What |
