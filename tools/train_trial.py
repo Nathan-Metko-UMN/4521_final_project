@@ -6,7 +6,7 @@ Usage (from the project root):
 
 --version regular uses src/model, simple uses src/model/simple. Each version's own
 make_loader / train / evaluate are called, so this only chooses folders and epochs.
-Checkpoints and results go to runs/<version>/ (the versions' own scripts would both
+Checkpoints and results go to runs/<--run, or the version>/ (the versions' own scripts would both
 write model1_best.pt to the current folder and overwrite each other).
 
 Scores are on the synthetic validation set: there are no real test frames yet.
@@ -29,6 +29,7 @@ def main():
     p.add_argument("--models", nargs="+", default=["model1", "model2"])
     p.add_argument("--train", default="data/synth/train")
     p.add_argument("--val", default="data/synth/val")
+    p.add_argument("--run", help="folder under runs/ for the checkpoints (default: the version name)")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--overfit-only", action="store_true", help="only run the one-batch bug check")
     args = p.parse_args()
@@ -41,7 +42,7 @@ def main():
     classes = {"model1": Model1, "model2": Model2}
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    out = ROOT / "runs" / args.version
+    out = ROOT / "runs" / (args.run or args.version)
     out.mkdir(parents=True, exist_ok=True)
     train_loader = shared.make_loader(str(ROOT / args.train), batch_size=args.batch, shuffle=True)
     val_loader = shared.make_loader(str(ROOT / args.val), batch_size=args.batch)

@@ -44,9 +44,12 @@ def to_display(x):
     return np.clip(x, 0, 1) ** (1 / 2.2)
 
 
-def camera_look(rgba, led, color, exposure=0.3, led_gain=16.0, bloom=0.06, tail=0.08, bar_len=None, scatter=1.0, hot=0.0):
+def camera_look(rgba, led, color, exposure=0.3, led_gain=16.0, bloom=0.06, tail=0.08, bar_len=None, scatter=1.0, hot=0.0,
+                led_bgr=None):
     """rgba: uint8 HxWx4 (BGRA). led: uint8 HxW mask or None. Returns uint8 HxWx4.
 
+    exposure: one number, or three (BGR) when the scene light is coloured.
+    led_bgr: linear BGR of the LEDs if not the standard LED_BGR[color].
     bar_len: light bar length in pixels (sets the bloom size); None = typical.
     scatter: share of the LED light that is spread into the bloom. The rest
     stays in the bar itself, which keeps a hard edge at its CAD width.
@@ -54,7 +57,7 @@ def camera_look(rgba, led, color, exposure=0.3, led_gain=16.0, bloom=0.06, tail=
     With a low led_gain this gives a coloured bar with a paler centre line.
     """
     size = rgba.shape[0]
-    plate = to_linear(rgba[..., :3].astype(np.float32) / 255) * exposure
+    plate = to_linear(rgba[..., :3].astype(np.float32) / 255) * np.float32(exposure)
     alpha = rgba[..., 3:4].astype(np.float32) / 255
     if led is None or color not in LED_BGR:
         out = np.dstack([to_display(plate), alpha])
@@ -67,7 +70,7 @@ def camera_look(rgba, led, color, exposure=0.3, led_gain=16.0, bloom=0.06, tail=
         inner = cv2.GaussianBlur(m, (0, 0), 0.03 * bar_px)
         inner = (inner / max(float(inner.max()), 1e-6))[..., None] if inner.ndim == 2 else inner / max(float(inner.max()), 1e-6)
         level = level * (1 + hot * inner ** 2)
-    light = level * np.array(LED_BGR[color], np.float32)
+    light = level * np.array(LED_BGR[color] if led_bgr is None else led_bgr, np.float32)
     sigma = max(0.3, bloom * bar_px)
     spread = (1 - tail) * cv2.GaussianBlur(light, (0, 0), sigma)
     if tail > 0:
