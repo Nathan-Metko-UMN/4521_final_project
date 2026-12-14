@@ -11,8 +11,8 @@ Usage (from the project root):
 On Windows you can also drop a file or folder on detect.bat, or double-click it for the webcam.
 
 Options:
-    --model 2          use model 2 (default 1, the more accurate one), 1_large or 1_aug
-    --run v4           which trained version, a folder under runs/
+    --model 1          1_aug (default, the most accurate), 1 (the one before it), 1_large or 2
+    --run v4           which trained version, a folder under runs/ (default: v6 for 1_aug and 1_large, v4 for 1 and 2)
     --conf 0.5         lowest confidence to draw; higher = fewer false alarms
     --save             also record the webcam
     --no-show          no window, only save (fastest)
@@ -58,13 +58,15 @@ VIDEOS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".wmv"}
 DRAW_BGR = {"blue": (255, 150, 40), "red": (70, 70, 255), "grey": (200, 200, 200)}
 WINDOW = "Armor plates"
 OUT = ROOT / "detections"
+DEFAULT_RUN = {"1_aug": "v6", "1_large": "v6", "1": "v4", "2": "v4"}
 ROI_BGR, MIN_ROI = (90, 220, 90), 16                          # outline colour; smaller drags (a click) are ignored
 
 
 class Detector:
     """Loads one trained model. detect(frames) takes BGR images of any size."""
 
-    def __init__(self, model="1", run="v4"):
+    def __init__(self, model="1_aug", run=None):
+        self.run = run = run or DEFAULT_RUN[str(model)]
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.half = self.device.type == "cuda"
         ckpt = ROOT / "runs" / run / f"model{model}_best.pt"
@@ -137,7 +139,7 @@ class App:
             x, y, w, h = args.roi
             self.roi = (x, y, x + w, y + h)
         self.drag, self.changed, self.shown_size = None, False, (0, 0)
-        print(f"model {args.model} from runs/{args.run} on {self.detectors[args.model].device}")
+        print(f"model {args.model} from runs/{self.detectors[args.model].run} on {self.detectors[args.model].device}")
 
     @property
     def detector(self):
@@ -211,7 +213,7 @@ class App:
             elif key == ord("r"):
                 self.roi, self.drag, self.changed, stay = None, None, True, True
             elif key == ord("m"):
-                self.model_no, self.changed, stay = (self.args.model if self.args.model != "2" else "1") if self.model_no == "2" else "2", True, True
+                self.model_no, self.changed, stay = (self.args.model if self.args.model != "2" else "1_aug") if self.model_no == "2" else "2", True, True
                 if self.model_no not in self.detectors:
                     self.detectors[self.model_no] = Detector(self.model_no, self.args.run)
             elif key == ord("s"):
@@ -471,8 +473,8 @@ def main():
     sys.stdout.reconfigure(errors="replace")                  # file names the terminal cannot print must not stop us
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("source", nargs="+", help="image, video, folder, 'webcam', 'obs', 'cameras' or a camera number")
-    p.add_argument("--model", choices=["1", "2", "1_large", "1_aug"], default="1")
-    p.add_argument("--run", default="v4")
+    p.add_argument("--model", choices=["1", "2", "1_large", "1_aug"], default="1_aug")
+    p.add_argument("--run")
     p.add_argument("--conf", type=float, default=0.5)
     p.add_argument("--save", action="store_true")
     p.add_argument("--no-show", action="store_true")

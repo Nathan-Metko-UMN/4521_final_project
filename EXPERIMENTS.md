@@ -292,6 +292,10 @@ tell which model is best on real footage.
 Check, written before it ran: the same training once more with seed 1 (`runs/v6_seed1`). The
 result counts as confirmed if that run is also above 0.837. Only then does `detect.py` change.
 
+**Confirmed:** seed 1 scored 0.859 (dev 0.850, dev_mixed 0.868), so the two runs average 0.866.
+`detect.py` now uses Model 1 Aug from `runs/v6` (the first run) by default. Every number here is from
+development footage that guided many choices. Northstar frames remain the only clean test.
+
 ## Timeline (2026-12-13)
 
 | Commit | What |
