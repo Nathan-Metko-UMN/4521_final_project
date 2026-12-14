@@ -247,8 +247,19 @@ of dev and dev_mixed). Three runs of model 1 that differed only in seed were up 
   Then version 4 is used, because version 6 was rejected.
 - Development footage only. Each is trained once.
 
-First result: 0.776 with version 4 images (dev 0.728, dev_mixed 0.824). Not accepted, and level with
-model 1 within chance. Size alone does not explain YOLO26s.
+Result: **not accepted**, neither run passes 0.837.
+
+| Images | Model | Synthetic val | dev | dev_mixed | Real average |
+|---|---|---|---|---|---|
+| version 4 | model 1 (current) | 0.978 | 0.764 | 0.815 | 0.790 |
+| version 4 | Model 1 Large | 0.983 | 0.728 | 0.824 | 0.776 |
+| version 6 | model 1 | 0.954 | 0.735 | 0.841 | 0.788 |
+| version 6 | Model 1 Large | 0.963 | 0.794 | 0.861 | **0.827** |
+
+With version 4 images the larger network changes nothing beyond chance. With version 6 it has the
+best score of any of our models so far, but 0.037 above model 1 is still within chance (0.047).
+It is the second network, after pretrained YOLO26n, that does about 0.05 better with version 6
+images than with version 4. Repeat runs with other seeds would be needed to settle it.
 
 ## Model 1 Aug: random colour and scale changes (2026-12-14)
 
