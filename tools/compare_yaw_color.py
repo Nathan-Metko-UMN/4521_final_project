@@ -1,4 +1,4 @@
-"""Compare versions on two things the average score hides: high yaw, and the colour of red plates.
+"""Compare versions on three things the average score hides: high yaw, red plates, and gaps.
 
 Usage (from the project root):
     python tools/compare_yaw_color.py v4 v5
@@ -8,6 +8,10 @@ Usage (from the project root):
    trained, so version 5 has a home advantage: this shows whether it learned high yaw, not
    how it does on real robots.
 2. Colour of the lit plates found on the development footage.
+3. "Gap" detections on the development footage: a wrong box that starts at the outer side of
+   a labelled plate's bar, so it covers the space between two plates of a robot. The next
+   plate is often turned too far to be labelled, so only one labelled plate is required.
+   All labelled plates count here, also the types that are not tested.
 Confidence 0.5, a plate counts as found when the boxes overlap by half.
 """
 import json
@@ -37,6 +41,15 @@ def matches(found, corners):
     return [found[int(i)] if v >= 0.5 else None for v, i in zip(best.values, best.indices)]
 
 
+def across_gap(corners, plates):
+    """True if a box is on no plate, but shares a bar with one and extends away from it."""
+    if box_iou(corners_to_boxes(torch.tensor(np.float32(corners)[None])), corners_to_boxes(torch.tensor(plates))).max() >= 0.3:
+        return False
+    left, right = corners[:2].mean(0), corners[2:].mean(0)
+    reach = 0.35 * np.linalg.norm(right - left)
+    return any(np.linalg.norm(p[2:].mean(0) - left) < reach or np.linalg.norm(p[:2].mean(0) - right) < reach for p in plates)
+
+
 def main():
     test = ROOT / "data/synth5/yaw_test"
     if not (test / "labels.json").exists():
@@ -47,9 +60,7 @@ def main():
     for group in eval_real.SPLITS["dev"] + eval_real.SPLITS["dev_mixed"]:
         for image in sorted((eval_real.REAL / group / "images").iterdir()):
             gt = load_labels(str(eval_real.REAL / group / "labels" / f"{image.stem}.txt"))
-            gt = gt[(gt[:, 1] >= 0) & (gt[:, 0] < 2)]
-            if len(gt):
-                real.append((image, gt))
+            real.append((image, gt[(gt[:, 1] >= 0) & (gt[:, 0] < 2)], gt[:, 2:].reshape(-1, 4, 2)))
     for run in sys.argv[1:]:
         for model in (1, 2):
             net = Detector(model, run)
@@ -61,12 +72,17 @@ def main():
                     name = "0-20" if a <= 20 else "25-40" if a <= 40 else "45-60" if a <= 60 else "65-75 (one bar)"
                     hit.setdefault(name, []).append(d is not None)
             print(f"{run} model {model}  found by yaw:", "  ".join(f"{a}: {np.mean(h):.0%} of {len(h)}" for a, h in sorted(hit.items())), flush=True)
-            right = {0: [], 1: []}
-            for image, gt in real:
-                for g, d in zip(gt, matches(net.detect([read_image(image)])[0], gt[:, 2:].reshape(-1, 4, 2))):
+            right, gaps = {0: [], 1: []}, 0
+            for image, gt, every in real:
+                found = net.detect([read_image(image)])[0]
+                gaps += sum(across_gap(d["corners"], every) for d in found) if len(every) else 0
+                if not len(gt):
+                    continue
+                for g, d in zip(gt, matches(found, gt[:, 2:].reshape(-1, 4, 2))):
                     if d:
                         right[int(g[0])].append(d["color"] == COLORS[int(g[0])])
             print(f"{run} model {model}  right colour, real: blue {np.mean(right[0]):.1%} of {len(right[0])}, red {np.mean(right[1]):.1%} of {len(right[1])}", flush=True)
+            print(f"{run} model {model}  boxes across the gap between two plates, real: {gaps}", flush=True)
 
 
 if __name__ == "__main__":

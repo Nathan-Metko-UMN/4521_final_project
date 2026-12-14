@@ -41,6 +41,16 @@ Version 5, "--features v5" (version 4 without body, plus these):
                  The same things also appear away from plates, in 10% of images
     worn         scratches, dirt, chips, fading and glare on 60% of stickers
 
+Version 6, "--features v6" (version 5 with mount and pairs replaced by robot, plus balls and balance):
+    robot        plates always come as the four plates of one robot: 90 degrees apart,
+                 same number and colour, 19 to 32 cm from its centre, lower edges at most
+                 100 mm apart (manual S149 to S153). Heading, tilt and roll turn the whole
+                 robot. Plates turned more than 80 degrees are drawn but not labelled,
+                 past 105 degrees they are behind the robot and not drawn
+    balls        unlabelled projectiles on 40% of images, often two side by side
+    balance      50% low exposure instead of 70%; 20% unlit robots, with enough light
+                 to see them
+
 Output:
     <out>/images/000000.jpg ...
     <out>/labels/000000.txt   one line per plate, in pixels (the format
@@ -70,8 +80,9 @@ MIN_LEGIBLE_PX = 9
 
 
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
-EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn"]
-VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes"] + EXTRA_FEATURES
+EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
+VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mount", "dark", "overexposed", "cover", "worn"]
+VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
 CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
 
 
@@ -446,6 +457,163 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
                 look={k: np.round(v, 3).tolist() for k, v in look.items()})
 
 
+RENDER_PX_PER_M = 640 * 200 / 36 / 1.7                    # scale of the plate renders (tools/render_plates.py)
+LABEL_YAW = 80                                             # turned further than this, the sticker cannot be read
+
+
+def draw_robot(rng):
+    """Layout of one robot's four plates, in metres, within the robot manual's rules.
+
+    Returns a list of (yaw offset, distance from the centre, sideways offset, height)."""
+    along, across = rng.uniform(0.19, 0.32, 2)               # front/back and left/right plates
+    step = rng.uniform(0, 0.08) * rng.choice([-1, 1]) if rng.random() < 0.7 else 0.0
+    heights = np.array([0, step, 0, step]) + rng.uniform(-0.01, 0.01, 4) * (rng.random() < 0.5)
+    if rng.random() < 0.15:                                  # four different heights
+        heights = rng.uniform(0, 0.1, 4)
+    heights = heights - heights.mean()
+    assert np.ptp(heights) <= 0.1 + 1e-9                     # S153: lower edges at most 100 mm apart
+    side = rng.normal(0, 0.01, 4).clip(-0.05, 0.05)          # S150: at most 50 mm off centre
+    return [(90 * k, (along, across)[k % 2], float(side[k]), float(heights[k])) for k in range(4)]
+
+
+def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=(), bars_look=None):
+    """Draw the four plates of one robot onto canvas. Returns (labels, plates drawn without a label).
+
+    The whole robot has one heading, one tilt towards the camera and one roll, so all plates
+    turn together. Plates facing away (more than 105 degrees) are behind the robot: not drawn."""
+    views = _shared["mounted"]
+    heading = int(rng.integers(-9, 9)) * 5                   # yaw of the plate that faces us most
+    tilts = sorted({k[3] for k in views})
+    share = np.array([CAMERA_SHARE.get(t, 0.05) for t in tilts])
+    tilt = int(rng.choice(tilts, p=share / share.sum()))
+    roll = float(rng.normal(0, 1.5 if rng.random() < 0.85 else 10))
+    layout = draw_robot(rng)
+
+    # Camera: the main plate gets its size, the others follow from where they are.
+    main = views[kind, color, heading, tilt]
+    bars = np.float32(main["lightbar_tl_bl_br_tr"])
+    gap = float(np.linalg.norm((bars[0] + bars[1]) / 2 - (bars[2] + bars[3]) / 2))
+    seen = 0.0
+    while not MIN_LEGIBLE_PX <= seen <= MAX_PLATE_PX * np.cos(np.radians(heading)):
+        seen = float(np.exp(rng.normal(np.log(30), 0.8)))
+    per_metre = seen / gap * RENDER_PX_PER_M
+    focal = max(rng.uniform(350, 900), 0.8 * per_metre)      # pixels
+
+    def to_camera(yaw, radius, side, height):
+        a, t = np.radians(yaw), np.radians(tilt)
+        x = radius * np.sin(a) + side * np.cos(a)
+        y = -radius * np.cos(a) + side * np.sin(a)
+        return np.array([x, y * np.cos(t) - height * np.sin(t), y * np.sin(t) + height * np.cos(t)])
+
+    spots = [((heading + turn + 180) % 360 - 180, to_camera(heading + turn, r, sd, h)) for turn, r, sd, h in layout]
+    distance = focal / per_metre - spots[0][1][1]            # camera to robot centre
+    c, sn = np.cos(np.radians(roll)), np.sin(np.radians(roll))
+
+    def to_image(p):
+        zoom = focal / (distance + p[1])
+        u, v = p[0] * zoom, -p[2] * zoom
+        return np.array([u * c + v * sn, -u * sn + v * c]), zoom
+
+    look = random_look(rng, exposure=exposure)
+    if bars_look == "low":
+        look.update(led_gain=log_uniform(rng, 2, 8), bloom=float(rng.uniform(0.03, 0.06)), hot=float(rng.uniform(0.3, 1.5)),
+                    tail=float(rng.uniform(0, 0.04)), scatter=float(rng.uniform(0.2, 0.45)))
+    if bars_look == "over":
+        look.update(led_gain=log_uniform(rng, 40, 160), bloom=float(rng.uniform(0.05, 0.14)), hot=0.0,
+                    tail=float(rng.uniform(0.05, 0.2)), scatter=float(rng.uniform(0.4, 0.75)))
+    if light is not None:
+        look["exposure"] = light * log_uniform(rng, 0.7, 1.4)
+        look["led_bgr"] = random_led_bgr(color, rng)
+        # The sticker must be visible: it is all an unlit plate has, and tells a one-bar plate from a lamp.
+        enough = 0.2 if bars_look == "over" else 0.12 if color == "off" else 0.06
+        look["exposure"] = look["exposure"] * max(1.0, enough / float(np.mean(look["exposure"])))
+
+    plates = []
+    for yaw, p in spots:
+        if abs(yaw) > 105:
+            continue
+        entry = views[kind, color, yaw, tilt]
+        at, zoom = to_image(p)
+        scale = zoom / RENDER_PX_PER_M
+        turn = cv2.getRotationMatrix2D((320, 320), roll, 1.0)
+        turn[:, 2] -= 320
+        corners = {k: (np.hstack([np.float32(entry[k]), np.ones((4, 1), np.float32)]) @ turn.T) * scale + at
+                   for k in ("lightbar_tl_bl_br_tr", "plate_tl_bl_br_tr")}
+        plates.append(dict(entry=entry, yaw=yaw, depth=p[1], at=at, scale=scale, corners=corners))
+    every = np.concatenate([q["corners"]["plate_tl_bl_br_tr"] for q in plates])
+    lo, hi = every.min(0), every.max(0)
+    for _ in range(30):
+        centre = rng.uniform(0.08 * SIZE, 0.92 * SIZE, 2) - plates[0]["at"]
+        box = np.r_[lo + centre, hi + centre]
+        if all(box[0] > t[2] or box[2] < t[0] or box[1] > t[3] or box[3] < t[1] for t in taken):
+            break
+    else:
+        return [], []
+    taken.append(box)
+
+    labels, others = [], []
+    for q in sorted(plates, key=lambda q: -q["depth"]):      # far plates first
+        src = Path(q["entry"]["file"])
+        rgba = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
+        mask = src.with_name(src.stem + "_led.png")
+        led = read_led_mask(mask) if mask.exists() else None
+        raw = np.float32(q["entry"]["lightbar_tl_bl_br_tr"])
+        if "worn" in features and rng.random() < 0.6 and abs(q["yaw"]) <= LABEL_YAW:
+            rgba = wear_sticker(rgba, led, np.float32(q["entry"]["plate_tl_bl_br_tr"]), rng)
+        bar_len = float((np.linalg.norm(raw[1] - raw[0]) + np.linalg.norm(raw[2] - raw[3])) / 2)
+        out = camera_look(rgba, led, color, bar_len=bar_len, **look).astype(np.float32) / 255
+        premult = np.dstack([out[..., :3] * out[..., 3:], out[..., 3]])
+        # Shrink first (no flicker of thin bars), then turn and move in one step.
+        small = max(4, int(round(640 * q["scale"])))
+        if small < 640:
+            premult = cv2.resize(premult, (small, small), interpolation=cv2.INTER_AREA)
+        k = q["scale"] * 640 / premult.shape[0]
+        half = premult.shape[0] / 2
+        m = np.float64([[k * c, k * sn, 0], [-k * sn, k * c, 0]])
+        m[:, 2] = q["at"] + centre - m[:, :2] @ [half - 0.5, half - 0.5] - 0.5
+        layer = cv2.warpAffine(premult, m, (SIZE, SIZE), flags=cv2.INTER_LINEAR)
+        canvas[:] = layer[..., :3] + canvas * (1 - layer[..., 3:])
+        bars = q["corners"]["lightbar_tl_bl_br_tr"] + centre
+        width = float(np.linalg.norm((bars[0] + bars[1]) / 2 - (bars[2] + bars[3]) / 2))
+        mid = bars.mean(0)
+        rec = dict(type=kind, color=color, yaw=int(q["yaw"]), pitch=-15, camera=tilt, roll=round(roll, 1),
+                   gap_px=round(width, 1), lightbar_tl_bl_br_tr=bars.round(2).tolist(),
+                   plate_tl_bl_br_tr=(q["corners"]["plate_tl_bl_br_tr"] + centre).round(2).tolist())
+        inside = 0.02 * SIZE < mid.min() and mid.max() < 0.98 * SIZE
+        (labels if abs(q["yaw"]) <= LABEL_YAW and width >= 5 and inside else others).append(rec)
+    for rec in labels:
+        if "cover" in features and rng.random() < 0.1:
+            face = np.array(rec["plate_tl_bl_br_tr"])
+            add_cover(canvas, face.mean(0), float(np.linalg.norm(face[1] - face[0])), light if light is not None else exposure,
+                      rng, random_background(_shared["backgrounds"], rng), face, np.array(rec["lightbar_tl_bl_br_tr"]))
+    return labels, others
+
+
+def add_balls(canvas, light, rng):
+    """Projectiles lying around, without a label. Two side by side look like a small plate's light bars."""
+    yellow, white = np.float32([0.25, 0.9, 0.75]), np.float32([0.85, 0.9, 0.9])
+    paint = yellow if rng.random() < 0.7 else white
+    glow = log_uniform(rng, 0.8, 5.0)                        # they are brighter than the floor
+    base = log_uniform(rng, 1.0, 6.0)                        # radius in pixels
+    spots = []
+    for _ in range(int(rng.integers(1, 9))):
+        at = rng.uniform(0, SIZE, 2)
+        spots.append(at)
+        for _ in range(int(rng.choice([0, 1, 2, 4], p=[0.4, 0.35, 0.15, 0.1]))):      # neighbours, mostly sideways
+            spots.append(at + base * np.array([rng.choice([-1, 1]) * rng.uniform(2, 12), rng.normal(0, 1.5)]))
+    for x, y in spots:
+        r = base * rng.uniform(0.8, 1.25)
+        x0, y0, x1, y1 = int(x - r - 2), int(y - r - 2), int(x + r + 3), int(y + r + 3)
+        if x0 < 0 or y0 < 0 or x1 > SIZE or y1 > SIZE:
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        dist = np.sqrt((xx - x) ** 2 + (yy - y) ** 2)
+        cover = np.clip(r + 0.5 - dist, 0, 1)[..., None]
+        shade = np.clip(1 - 0.6 * ((yy - y + r) / (2 * r)), 0.2, 1)[..., None]               # lit from above
+        ball = np.clip(paint * np.float32(light) * glow * shade, 0, 1) ** (1 / 2.2)
+        canvas[y0:y1, x0:x1] = canvas[y0:y1, x0:x1] * (1 - cover) + ball * cover
+
+
 def motion_blur(img, length, angle):
     """Smear the frame along a line of the given length (px) and angle (degrees)."""
     n = int(np.ceil(length)) // 2 * 2 + 3
@@ -481,6 +649,12 @@ def write_label_file(path, plates):
 _shared = {}
 
 
+def load_views(folder):
+    """Renders made with a camera tilt: (plate, colour, yaw, tilt) -> label entry."""
+    return {(e["plate"], e["color"], e["yaw"], e["camera"]): dict(e, file=str(folder / e["file"]))
+            for e in json.loads((folder / "labels.json").read_text())}
+
+
 def _init_worker(seed, raw_dir, bg_roots, out, features=(), bg_split="all"):
     cv2.setNumThreads(1)
     raw_dir = Path(raw_dir)
@@ -489,8 +663,10 @@ def _init_worker(seed, raw_dir, bg_roots, out, features=(), bg_split="all"):
                    features=features, backgrounds=split_backgrounds(list_backgrounds(*bg_roots), bg_split))
     if "mount" in features:
         folder = (raw_dir.parent / "renders_mounted").resolve()
-        _shared["mounted"] = {(e["plate"], e["color"], e["yaw"], e["camera"]): dict(e, file=str(folder / e["file"]))
-                              for e in json.loads((folder / "labels.json").read_text())}
+        _shared["mounted"] = load_views(folder)
+    if "robot" in features:                                  # plus plates seen from the side, and ramps
+        _shared["mounted"] = {k: v for name in ("renders_mounted", "renders_robot_extra")
+                              for k, v in load_views((raw_dir.parent / name).resolve()).items()}
 
 
 def mounted_view(entry, beside, rng, max_yaw=75):
@@ -515,7 +691,7 @@ def make_image(i):
     features = _shared["features"]
     plate_light = None
     if "light" in features:
-        camera = ("low" if rng.random() < 0.7 else "high") if "dark" in features else None
+        camera = ("low" if rng.random() < (0.5 if "balance" in features else 0.7) else "high") if "dark" in features else None
         exposure, plate_light, bg_light = scene_light(rng, camera)
     else:
         camera = None
@@ -532,8 +708,17 @@ def make_image(i):
         add_distractors(canvas, rng)
     if "lookalikes" in features:
         add_lookalikes(canvas, rng)
+    if "balls" in features and rng.random() < 0.4:
+        add_balls(canvas, plate_light if plate_light is not None else exposure, rng)
     count = int(rng.choice([0, 1, 2, 3], p=[0.10, 0.35, 0.40, 0.15] if "pairs" in features else [0.05, 0.55, 0.28, 0.12]))
-    plates, taken = [], []
+    plates, taken, unlabelled = [], [], []
+    if "robot" in features:
+        for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.10, 0.50, 0.30, 0.10]))):
+            color = str(rng.choice(COLORS, p=[0.4, 0.4, 0.2] if "balance" in features else [0.45, 0.45, 0.1]))
+            seen, side = place_robot(canvas, str(rng.choice(TYPES)), color, exposure, rng, taken, plate_light, features, bars_look)
+            plates += seen
+            unlabelled += side
+        count = 0
     for _ in range(count):
         # Every plate after the first is often on the same robot as the one before it.
         beside = plates[-1] if "pairs" in features and plates and rng.random() < 0.7 else None
@@ -560,7 +745,8 @@ def make_image(i):
     cv2.imwrite(str(out / "images" / f"{name}.jpg"), img,
                 [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(70, 96))])
     write_label_file(out / "labels" / f"{name}.txt", plates)
-    return dict(file=f"images/{name}.jpg", exposure=round(exposure, 3), plates=plates)
+    return dict(file=f"images/{name}.jpg", exposure=round(exposure, 3), plates=plates,
+                **({"unlabelled": unlabelled} if unlabelled else {}))
 
 
 def generate(out, n, seed, raw_dir, bg_roots, workers=1, features=(), bg_split="all"):
@@ -597,11 +783,13 @@ def main():
                    default=["data/backgrounds/coco_val2017", "data/backgrounds/indoor67"])
     p.add_argument("--bg-split", choices=["all", "train", "val"], default="all",
                    help="keep training and validation images on different backgrounds")
-    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5"])
+    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5", "v6"])
     p.add_argument("--relabel", action="store_true", help="only rewrite the label files of --out")
     args = p.parse_args()
     if "v5" in args.features:
         args.features = VERSION_5
+    if "v6" in args.features:
+        args.features = VERSION_6
     if args.relabel:
         relabel(args.out)
         print("relabelled", args.out)

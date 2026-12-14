@@ -30,6 +30,7 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | 3, scored on the blind footage | `data/synth3/train` | `runs/v3` | + legible, lookalikes |
 | 4, **current** | `data/synth4/train` | `runs/v4` | size and legible replaced by taper; nothing else |
 | 5, rejected | `data/synth5/train` | `runs/v5` | - body; + mount, dark, overexposed, cover, worn |
+| 6, candidate | `data/synth6/train` | `runs/v6` | version 5 with whole robots instead of single plates and pairs, + balls, 50% low exposure, 20% unlit |
 
 Each has 20,000 images. Both models train for 10 epochs, and the epoch with the lowest
 loss on synthetic validation images is kept.
@@ -87,6 +88,22 @@ yellow balls (projectiles) on the floor 1 to 11; the gap between two plates of o
 12; possibly a real plate with one visible bar, which the footage does not label, 3 to 6. One
 person's sorting of a small sample, so rough. Several changes were made at once, so this does
 not show which one caused what.
+
+Why version 6 is being tried, and where each change comes from:
+
+| Change | Reason | Source |
+|---|---|---|
+| robot: always the four plates of one robot, unlabelled past 80 degrees | boxes appear across the gap between neighbouring plates | Nathan's live test; about 1 in 6 false alarms on development footage |
+| balls, unlabelled | pairs of projectiles were taken for small plates | development footage |
+| 20% unlit robots, lit well enough to see | unlit finds fell from 64% to 48% (model 1) | development footage |
+| 50% low exposure instead of 70% | version 5 got worse in brighter frames | development footage |
+
+The distance of the plates from the robot's centre (19 to 32 cm) is an estimate; angles, roll and
+height differences follow the manual (S149 to S153). Rule set before scoring, as for version 5:
+version 6 replaces version 4 only if its average AP on the development footage beats 0.746 by
+more than 0.010. Reported next to it: red plates' colour, finds by yaw, and boxes across gaps.
+This is the fourth version judged on the same development footage, so its score there is
+increasingly optimistic. Only new Northstar footage can confirm it.
 
 ## Real footage
 
