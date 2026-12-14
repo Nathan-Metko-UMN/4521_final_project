@@ -20,10 +20,15 @@ Options:
     --width 854        save videos at most this many pixels wide, for smaller files
                        (detection still uses the full picture)
     --exposure -7      webcam: fixed short exposure, like a robot camera (lower = darker)
+    --roi X Y W H      only look inside this rectangle (left, top, width, height in picture pixels)
+
+In the window, drag with the left mouse button to look only inside a rectangle (green outline).
+The model then gets just that part at full size, so small plates in it are easier to find.
 
 Keys in the window:
     q or Esc  quit        space  pause        m  switch model
     + / -     confidence  s      save the current picture
+    r         remove the rectangle, look at the whole picture again
 
 Colours: blue, red, or grey for an unlit plate. Text: plate type, confidence.
 """
@@ -51,6 +56,7 @@ VIDEOS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".wmv"}
 DRAW_BGR = {"blue": (255, 150, 40), "red": (70, 70, 255), "grey": (200, 200, 200)}
 WINDOW = "Armor plates"
 OUT = ROOT / "detections"
+ROI_BGR, MIN_ROI = (90, 220, 90), 16                          # outline colour; smaller drags (a click) are ignored
 
 
 class Detector:
@@ -124,40 +130,100 @@ class App:
         self.args, self.conf, self.model_no = args, args.conf, args.model
         self.detectors = {args.model: Detector(args.model, args.run)}
         self.paused, self.quit, self.window_open = False, False, False
+        self.roi = None                                       # (left, top, right, bottom) in picture pixels
+        if args.roi:
+            x, y, w, h = args.roi
+            self.roi = (x, y, x + w, y + h)
+        self.drag, self.changed, self.shown_size = None, False, (0, 0)
         print(f"model {args.model} from runs/{args.run} on {self.detectors[args.model].device}")
 
     @property
     def detector(self):
         return self.detectors[self.model_no]
 
-    def show(self, img, wait=1):
-        """Show a frame and handle keys. wait=0: until a key is pressed or the window is closed."""
+    def find(self, frames, prepared=None):
+        """Detect in the selected rectangle, or in the whole picture. Corners are always in picture pixels."""
+        if self.roi is None:
+            return self.detector.detect(frames, self.conf, prepared)
+        crops, corners = [], []
+        for f in frames:
+            x0, y0 = max(0, self.roi[0]), max(0, self.roi[1])
+            crop = f[y0:max(0, self.roi[3]), x0:max(0, self.roi[2])]
+            if min(crop.shape[:2]) < MIN_ROI:                 # rectangle lies outside this picture: use all of it
+                crop, x0, y0 = f, 0, 0
+            crops.append(crop)
+            corners.append((x0, y0))
+        results = self.detector.detect(crops, self.conf)
+        for plates, corner in zip(results, corners):
+            for p in plates:
+                p["corners"] = p["corners"] + corner
+        return results
+
+    def on_mouse(self, event, x, y, flags, _):
+        """Drag with the left button = select a rectangle. OpenCV gives x, y in picture pixels."""
+        w, h = self.shown_size
+        x, y = min(max(x, 0), w), min(max(y, 0), h)
+        if event == cv2.EVENT_LBUTTONDOWN:
+            self.drag = (x, y, x, y)
+        elif self.drag is not None:
+            if event == cv2.EVENT_MOUSEMOVE and flags & cv2.EVENT_FLAG_LBUTTON:
+                self.drag = (*self.drag[:2], x, y)
+            elif event in (cv2.EVENT_LBUTTONUP, cv2.EVENT_MOUSEMOVE):      # a move without the button: released outside
+                if event == cv2.EVENT_LBUTTONUP:
+                    self.drag = (*self.drag[:2], x, y)
+                x0, x1 = sorted(self.drag[::2])
+                y0, y1 = sorted(self.drag[1::2])
+                self.drag = None
+                if min(x1 - x0, y1 - y0) >= MIN_ROI:
+                    self.roi, self.changed = (x0, y0, x1, y1), True
+                    print(f"looking only inside --roi {x0} {y0} {x1 - x0} {y1 - y0}   (r = whole picture)")
+
+    def show(self, img, wait=1, again=None):
+        """Show a frame and handle keys and the mouse. wait=0: until a key is pressed or the window is closed.
+
+        again: makes the picture anew, used when a setting changes while the picture stands still."""
+        self.shown_size = (img.shape[1], img.shape[0])
         if not self.window_open:
             cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
             fit = min(1280 / img.shape[1], 760 / img.shape[0], 1.0 if max(img.shape) > 640 else 2.0)
             cv2.resizeWindow(WINDOW, int(img.shape[1] * fit), int(img.shape[0] * fit))
+            cv2.setMouseCallback(WINDOW, self.on_mouse)
             self.window_open = True
-        cv2.imshow(WINDOW, img)
         while True:
-            key = cv2.waitKey(wait if wait and not self.paused else 30) & 0xFF
+            box = self.drag or self.roi
+            view = img
+            if box:
+                view = cv2.rectangle(img.copy(), box[:2], box[2:], ROI_BGR, max(1, round(max(img.shape[:2]) / 600)))
+            cv2.imshow(WINDOW, view)
+            still = self.paused or not wait or self.drag is not None       # the picture waits while you drag
+            key = cv2.waitKey(20 if still else wait) & 0xFF
+            stay = key == 255
             if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1 or key in (ord("q"), 27):
                 self.quit = True
             elif key == ord(" "):
                 self.paused = not self.paused and wait != 0
             elif key in (ord("+"), ord("=")):
-                self.conf = min(0.95, round(self.conf + 0.05, 2))
+                self.conf, self.changed, stay = min(0.95, round(self.conf + 0.05, 2)), True, True
             elif key in (ord("-"), ord("_")):
-                self.conf = max(0.05, round(self.conf - 0.05, 2))
+                self.conf, self.changed, stay = max(0.05, round(self.conf - 0.05, 2)), True, True
+            elif key == ord("r"):
+                self.roi, self.drag, self.changed, stay = None, None, True, True
             elif key == ord("m"):
-                self.model_no = 3 - self.model_no
+                self.model_no, self.changed, stay = 3 - self.model_no, True, True
                 if self.model_no not in self.detectors:
                     self.detectors[self.model_no] = Detector(self.model_no, self.args.run)
             elif key == ord("s"):
-                out = OUT / f"snapshot_{time.strftime('%Y%m%d_%H%M%S')}.jpg"
+                out, stay = OUT / f"snapshot_{time.strftime('%Y%m%d_%H%M%S')}.jpg", True
                 write_image(out, img)
                 print("saved", out)
-            if self.quit or (wait and not self.paused) or (not wait and key != 255):
+            if self.quit:
                 return
+            if self.drag is None and (not self.paused if wait else not stay):
+                self.changed = False
+                return
+            if self.changed and again:
+                img = again()
+            self.changed = False
 
     # ---- images ---------------------------------------------------------
     def images(self, paths, show):
@@ -166,13 +232,19 @@ class App:
             if img is None:
                 print("could not read", path)
                 continue
-            plates = self.detector.detect([img], self.conf)[0]
             out = OUT / f"{path.stem}_detected{path.suffix.lower() if path.suffix.lower() != '.webp' else '.jpg'}"
-            write_image(out, draw(img, plates))
-            found = ", ".join(f"{p['color']} {p['type']} {100 * p['score']:.0f}%" for p in plates) or "no plates"
-            print(f"{path.name}: {found} -> {out}")
+
+            def run():
+                plates = self.find([img])[0]
+                result = draw(img.copy(), plates)
+                write_image(out, result)
+                found = ", ".join(f"{p['color']} {p['type']} {100 * p['score']:.0f}%" for p in plates) or "no plates"
+                print(f"{path.name}: {found} -> {out}")
+                return result
+
+            result = run()
             if show:
-                self.show(img, wait=0)
+                self.show(result, wait=0, again=run)
                 if self.quit:
                     return
 
@@ -232,8 +304,9 @@ class App:
             if not batch:
                 break
             frames = [b[0] for b in batch]
-            for frame, plates in zip(frames, self.detector.detect(frames, self.conf, [b[1] for b in batch])):
+            for frame, plates in zip(frames, self.find(frames, [b[1] for b in batch])):
                 n, hits = n + 1, hits + bool(plates)
+                clean = frame.copy() if show else None
                 draw(frame, plates)
                 done.put(frame)
                 if show:
@@ -242,8 +315,12 @@ class App:
                     now = time.perf_counter()
                     if self.args.realtime or now - last > 1 / 60:          # drawing the window more often only costs time
                         last = now
-                        view = draw(frame.copy(), [], f"{n / (now - t0):.0f} FPS  model {self.model_no}  conf {self.conf:.2f}  {n}/{total}")
-                        self.show(view)
+
+                        def note():
+                            return f"{n / (now - t0):.0f} FPS  model {self.model_no}  conf {self.conf:.2f}  {n}/{total}"
+
+                        self.show(draw(frame.copy(), [], note()),
+                                  again=lambda: draw(clean.copy(), self.find([clean])[0], note()))
                         if self.quit:
                             break
             if not show and n % 320 == 0:
@@ -294,11 +371,12 @@ class App:
             fresh.clear()
             frame = latest[0].copy()
             t = time.perf_counter()
-            plates = self.detector.detect([frame], self.conf)[0]
+            plates = self.find([frame])[0]
             now = time.perf_counter()
             ms = 1000 * (now - t)
             rate = 0.9 * rate + 0.1 / max(now - before, 1e-6) if rate else 1 / max(now - before, 1e-6)
             before = now
+            clean = None if self.args.no_show else frame.copy()
             draw(frame, plates)
             if self.args.save:
                 if sink is None:
@@ -309,7 +387,11 @@ class App:
                     written += 1
             if self.args.no_show:
                 continue
-            self.show(draw(frame, [], f"{rate:.0f} FPS  {ms:.1f} ms  model {self.model_no}  conf {self.conf:.2f}"))
+
+            def note():
+                return f"{rate:.0f} FPS  {ms:.1f} ms  model {self.model_no}  conf {self.conf:.2f}"
+
+            self.show(draw(frame, [], note()), again=lambda: draw(clean.copy(), self.find([clean])[0], note()))
         stop.set()
         thread.join(timeout=2)
         cap.release()
@@ -384,6 +466,7 @@ def open_writer(path, fps, w, h):
 
 
 def main():
+    sys.stdout.reconfigure(errors="replace")                  # file names the terminal cannot print must not stop us
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("source", nargs="+", help="image, video, folder, 'webcam', 'obs', 'cameras' or a camera number")
     p.add_argument("--model", type=int, choices=[1, 2], default=1)
@@ -394,7 +477,10 @@ def main():
     p.add_argument("--realtime", action="store_true")
     p.add_argument("--width", type=int)
     p.add_argument("--exposure", type=float)
+    p.add_argument("--roi", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
     args = p.parse_args()
+    if args.roi and min(args.roi[2:]) < MIN_ROI:
+        p.error(f"--roi width and height must be at least {MIN_ROI}")
 
     if args.source == ["cameras"]:
         print("\n".join(f"{i}  {name}" for i, name in enumerate(list_cameras())) or "no cameras found")
