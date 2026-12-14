@@ -194,6 +194,43 @@ Known weak spots of version 3: unlit plates (model 1 finds 47% in the blind foot
 model 2 42%), and red plates in `qdu_gimbal_0507`, where model 1 gets the colour right only
 49% of the time.
 
+## Comparison with YOLO26 (2026-12-14)
+
+Question: are the bad detections caused by our images or by our models? YOLO26-pose was
+trained on our synthetic images for the same 10 epochs at 416 px, and scored with the same
+code on the same development footage. Script: `tools/yolo_compare.py`.
+
+YOLO is a yardstick, not part of the project's models: the pretrained weights have seen real
+photos (COCO). One run starts from random weights, like ours.
+
+| Trained on | Model | Parameters | Synthetic val | dev | dev_mixed | Real average |
+|---|---|---|---|---|---|---|
+| version 4 | our model 1 | 1.9 M | 0.978 | 0.764 | 0.815 | 0.790 |
+| version 4 | our model 2 | 2.4 M | 0.965 | 0.674 | 0.730 | 0.702 |
+| version 4 | YOLO26n, from scratch | 2.7 M | 0.936 | 0.668 | 0.714 | 0.691 |
+| version 4 | YOLO26n, pretrained | 2.7 M | 0.974 | 0.756 | 0.811 | 0.784 |
+| version 4 | YOLO26s, pretrained | 10.6 M | 0.989 | 0.871 | 0.899 | **0.885** |
+| version 6 | our model 1 | 1.9 M | 0.954 | 0.735 | 0.841 | 0.788 |
+| version 6 | our model 2 | 2.4 M | 0.908 | 0.591 | 0.747 | 0.669 |
+| version 6 | YOLO26n, pretrained | 2.7 M | 0.939 | 0.805 | 0.858 | 0.832 |
+
+Synthetic val is each version's own validation set, so compare it only within a version.
+
+What it shows:
+
+- Every model loses 0.08 to 0.32 between synthetic and real footage. The gap is real.
+- The version 4 images are not the main limit yet: YOLO26s learned far more from the same ones.
+- YOLO26s is both larger and pretrained. These runs do not say how much each contributes.
+  At the small size, pretraining was worth 0.093.
+- At equal size and without pretraining, model 1 beats YOLO26n and model 2 is level with it.
+- YOLO26n did better with version 6 images than with version 4 (+0.048). Our models did not
+  (model 1 level, model 2 worse). So version 6 may suit a stronger model. This was seen after
+  version 6 was rejected by its rule, and it does not change that decision.
+
+Limits: every run was made once. The chance range of 0.032 was measured on the average of our
+own two models, so it is only a rough guide here. YOLO also has its own loss, optimiser, and
+colour and scale augmentation, so the model is not the only difference.
+
 ## Timeline (2026-12-13)
 
 | Commit | What |
