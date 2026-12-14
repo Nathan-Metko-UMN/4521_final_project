@@ -27,6 +27,7 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | 1, original | `data/synth/train` | `runs/regular` | random exposure and bloom only |
 | 2 | `data/synth2/train` | `runs/v2_all` | + light, distractors, body, blur, size, pairs |
 | 3, **final** | `data/synth3/train` | `runs/v3` | + legible, lookalikes |
+| 4, candidate | `data/synth4/train` | `runs/v4` | size and legible replaced by taper; nothing else |
 
 Each has 20,000 images. Both models train for 10 epochs, and the epoch with the lowest
 loss on synthetic validation images is kept.
@@ -35,6 +36,13 @@ Why version 3 exists: version 2 found many more plates but raised more false ala
 On the development footage, 88% of model 1's were under 12 px wide, mostly pairs of small
 lights or bright text. Version 2 had also labelled plates down to 3 px wide, where nothing is
 readable.
+
+Why version 4 is being tried: the size chart showed a spike at 9 px. Version 3 moved every
+plate that came out smaller to exactly 9 px instead of drawing a new size, so about 1 in 6
+training plates is 8.5 to 9.5 px wide. On the development footage, 82% of model 1's and 74%
+of model 2's false alarms are under 13 px wide. Rule set before scoring: version 4 replaces
+version 3 only if its average AP on the development footage beats the mean of the runs with
+every version 3 effect on by more than those runs differ among themselves.
 
 ## Real footage
 
@@ -100,8 +108,8 @@ are not in it.
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
-2. If the generator changes after all, the blind footage cannot judge the new version
-   fairly. Our own Northstar frames are the remaining clean test.
+2. Version 4 is judged on the development footage only. The blind footage cannot judge it
+   fairly any more. Our own Northstar frames are the remaining clean test.
 
 ## Run it again
 
@@ -113,6 +121,7 @@ $py = ".\.venv\Scripts\python.exe"
 # train, then score
 & $py tools\train_trial.py --version regular --run v3 --train data/synth3/train --val data/synth3/val
 & $py tools\eval_real.py score --run v3 --split dev
+# version 4 images: add  --features light distractors body blur pairs lookalikes taper
 # version 1 images: add  --features none --bg-split all --seed 1
 # leave-one-out runs: start, or continue after an interruption
 & $py tools\ablation.py

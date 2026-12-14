@@ -19,6 +19,10 @@ On top of that, --features adds effects seen in real robot-camera footage
     legible      no plate narrower than MIN_LEGIBLE_PX as seen in the image;
                  below that only two specks are left and the label is misleading
     lookalikes   unlabelled bright text, clusters of small lights, rows of bars
+Version 4 only, not on by default (replaces size and legible when given):
+    taper        plate width as seen follows one smooth bump, most common around
+                 30 px and fading out towards 9 and 300 px. "legible" instead moved
+                 every smaller plate to exactly 9 px, which made 1 in 6 plates tiny
 
 Output:
     <out>/images/000000.jpg ...
@@ -48,7 +52,8 @@ MIN_PLATE_PX, MAX_PLATE_PX = 9, 300      # distance between the two light bars
 MIN_LEGIBLE_PX = 9
 
 
-FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]
+FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
+EXTRA_FEATURES = ["taper"]
 
 
 def list_backgrounds(*roots):
@@ -238,7 +243,16 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
         target = log_uniform(rng, 7, 80) if rng.random() < 0.8 else log_uniform(rng, 80, MAX_PLATE_PX)
     if beside:
         target = beside["front_px"] * rng.uniform(0.85, 1.15)
-    if "legible" in features:
+    if "taper" in features:
+        seen = 0.0                                           # width between the bars in the image
+        while not MIN_LEGIBLE_PX <= seen <= MAX_PLATE_PX:
+            seen = float(np.exp(rng.normal(np.log(30), 0.8)))
+        target = seen * front_gap / gap
+        if beside:
+            target = beside["front_px"] * rng.uniform(0.85, 1.15)
+            if target * gap / front_gap < MIN_LEGIBLE_PX:
+                return None                                  # turned too far to read: leave it out
+    elif "legible" in features:
         target = max(target, MIN_LEGIBLE_PX * front_gap / gap)
     scale = target / front_gap
     roll = float(rng.normal(0, 6))
@@ -406,7 +420,7 @@ def main():
                    default=["data/backgrounds/coco_val2017", "data/backgrounds/indoor67"])
     p.add_argument("--bg-split", choices=["all", "train", "val"], default="all",
                    help="keep training and validation images on different backgrounds")
-    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + ["none"])
+    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none"])
     p.add_argument("--relabel", action="store_true", help="only rewrite the label files of --out")
     args = p.parse_args()
     if args.relabel:
