@@ -50,6 +50,11 @@ Version 6, "--features v6" (version 5 with mount and pairs replaced by robot, pl
     balls        unlabelled projectiles on 40% of images, often two side by side
     balance      50% low exposure instead of 70%; 20% unlit robots, with enough light
                  to see them
+    faint        EVERY image is very dark, as with a very short camera exposure: the sticker
+                 is barely brighter than black and the bars are plain colour without any glow.
+                 Meant for a separate set that is added to version 6 ("--features v6 faint").
+                 No unlit robots (nothing of them could be seen), and plates turned more than
+                 60 degrees get no label, because one thin bar alone does not show a plate
 
 Output:
     <out>/images/000000.jpg ...
@@ -80,7 +85,7 @@ MIN_LEGIBLE_PX = 9
 
 
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
-EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
+EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint"]
 VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mount", "dark", "overexposed", "cover", "worn"]
 VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
 CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
@@ -157,6 +162,9 @@ def random_led_bgr(color, rng):
 def add_light(canvas, mask, bgr, gain, sigma):
     """Add a glowing light of the given shape (mask 0-1) to canvas, in linear light."""
     light = mask[..., None] * np.float32(bgr) * gain
+    if _shared.get("no_glow"):
+        canvas[:] = np.clip(canvas ** 2.2 + light * 0.3, 0, 1) ** (1 / 2.2)
+        return
     spread = 0.5 * light + 0.45 * cv2.GaussianBlur(light, (0, 0), sigma) + 0.05 * cv2.GaussianBlur(light, (0, 0), 4 * sigma)
     canvas[:] = np.clip(canvas ** 2.2 + spread, 0, 1) ** (1 / 2.2)
 
@@ -458,6 +466,7 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
 
 
 RENDER_PX_PER_M = 640 * 200 / 36 / 1.7                    # scale of the plate renders (tools/render_plates.py)
+FAINT_LABEL_YAW = 60                                       # in the dark, both bars must be clearly visible
 LABEL_YAW = 80                                             # turned further than this, the sticker cannot be read
 
 
@@ -526,7 +535,10 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
         look["led_bgr"] = random_led_bgr(color, rng)
         # The sticker must be visible: it is all an unlit plate has, and tells a one-bar plate from a lamp.
         enough = 0.2 if bars_look == "over" else 0.12 if color == "off" else 0.06
-        look["exposure"] = look["exposure"] * max(1.0, enough / float(np.mean(look["exposure"])))
+        if bars_look != "faint":
+            look["exposure"] = look["exposure"] * max(1.0, enough / float(np.mean(look["exposure"])))
+    if bars_look == "faint":                                 # plain bars with a hard edge, no light around them
+        look.update(led_gain=log_uniform(rng, 0.25, 2.0), bloom=0.03, hot=float(rng.uniform(0, 0.8)), tail=0.0, scatter=0.0)
 
     plates = []
     for yaw, p in spots:
@@ -580,7 +592,7 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
                    gap_px=round(width, 1), lightbar_tl_bl_br_tr=bars.round(2).tolist(),
                    plate_tl_bl_br_tr=(q["corners"]["plate_tl_bl_br_tr"] + centre).round(2).tolist())
         inside = 0.02 * SIZE < mid.min() and mid.max() < 0.98 * SIZE
-        (labels if abs(q["yaw"]) <= LABEL_YAW and width >= 5 and inside else others).append(rec)
+        (labels if abs(q["yaw"]) <= (FAINT_LABEL_YAW if bars_look == "faint" else LABEL_YAW) and width >= 5 and inside else others).append(rec)
     for rec in labels:
         if "cover" in features and rng.random() < 0.1:
             face = np.array(rec["plate_tl_bl_br_tr"])
@@ -703,6 +715,11 @@ def make_image(i):
         if rng.random() < 0.15:                              # dim room
             bg_light = bg_light * 0.1
             plate_light = None if plate_light is None else plate_light * 0.1
+    _shared["no_glow"] = "faint" in features
+    if "faint" in features:
+        bars_look, bg_light, plate_light = "faint", bg_light / np.mean(bg_light), plate_light / np.mean(plate_light)
+        level = log_uniform(rng, 0.004, 0.04)
+        plate_light, bg_light = plate_light * level, bg_light * level * log_uniform(rng, 0.2, 2.0)
     canvas = expose(random_background(_shared["backgrounds"], rng), np.float32(bg_light))
     if "distractors" in features:
         add_distractors(canvas, rng)
@@ -714,7 +731,7 @@ def make_image(i):
     plates, taken, unlabelled = [], [], []
     if "robot" in features:
         for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.10, 0.50, 0.30, 0.10]))):
-            color = str(rng.choice(COLORS, p=[0.4, 0.4, 0.2] if "balance" in features else [0.45, 0.45, 0.1]))
+            color = str(rng.choice(COLORS, p=[0.5, 0.5, 0] if "faint" in features else [0.4, 0.4, 0.2] if "balance" in features else [0.45, 0.45, 0.1]))
             seen, side = place_robot(canvas, str(rng.choice(TYPES)), color, exposure, rng, taken, plate_light, features, bars_look)
             plates += seen
             unlabelled += side
@@ -789,7 +806,7 @@ def main():
     if "v5" in args.features:
         args.features = VERSION_5
     if "v6" in args.features:
-        args.features = VERSION_6
+        args.features = VERSION_6 + (["faint"] if "faint" in args.features else [])
     if args.relabel:
         relabel(args.out)
         print("relabelled", args.out)
