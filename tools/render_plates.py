@@ -11,6 +11,12 @@ Options:
     --led-strength X     light bar emission strength (default 8)
     --symbol-grey X      brightness of the sticker's white symbol, 0-1 (default 0.45)
     --views "y,p;y,p"    yaw,pitch pairs in degrees (default: 9 yaws x 5 pitches)
+    --mounted            plates as the rules mount them on a ground robot: facing 15 degrees
+                         upwards (pitch -15), every yaw to 70 degrees in steps of 5, seen by
+                         a camera looking up 4 or down 2, 8 or 15 degrees. Files are named
+                         y<yaw>_p-15_c<camera>.png. Use with --out data/plates/renders_mounted
+                         (2026 robot manual S149, unchanged in 2027; past about 65 degrees of
+                         yaw the far light bar is hidden)
     --colors red,blue    subset of red, blue, off (default all three)
 
 Inputs (relative to the project root):
@@ -68,6 +74,9 @@ COLORS = {
 
 YAWS = [-60, -45, -30, -15, 0, 15, 30, 45, 60]
 PITCHES = [-30, -15, 0, 15, 30]
+MOUNT_PITCH = -15                        # negative = facing up
+MOUNTED_YAWS = range(-70, 71, 5)
+CAMERA_TILTS = [-4, 2, 8, 15]            # how far the camera looks down on the robot
 
 LENS_MM = 200.0
 CAM_DIST = 1.7  # metres; long lens + distance gives nearly parallel projection
@@ -82,6 +91,7 @@ def parse_args():
     p.add_argument("--led-strength", type=float, default=8.0)
     p.add_argument("--symbol-grey", type=float, default=0.45)
     p.add_argument("--views", default="")
+    p.add_argument("--mounted", action="store_true")
     p.add_argument("--colors", default="red,blue,off")
     return p.parse_args(argv)
 
@@ -303,7 +313,9 @@ def set_material(objs, mat):
 def main():
     args = parse_args()
     out_root = Path(args.out).resolve()  # Blender mis-resolves relative paths
-    if args.views:
+    if args.mounted:
+        views = [(y, MOUNT_PITCH, c) for y in MOUNTED_YAWS for c in CAMERA_TILTS]
+    elif args.views:
         views = [tuple(int(v) for v in pair.split(",")) for pair in args.views.split(";")]
     else:
         views = [(y, p) for y in YAWS for p in PITCHES]
@@ -333,10 +345,14 @@ def main():
             lit = COLORS[color_name] is not None
             bar_mat = bar_material(color_name, args.led_strength)
 
-            for yaw, pitch in views:
-                root.rotation_euler = Euler((math.radians(pitch), 0, math.radians(yaw)), "XYZ")
+            for yaw, pitch, *tilt in views:
+                # Pitch is the plate on its robot, yaw turns the robot, tilt is the camera.
+                turn = Euler((math.radians(pitch), 0, math.radians(yaw)), "XYZ").to_matrix()
+                if tilt:
+                    turn = Euler((math.radians(tilt[0]), 0, 0)).to_matrix() @ turn
+                root.rotation_euler = turn.to_euler("XYZ")
                 bpy.context.view_layer.update()
-                stem = f"{plate_name}_{color_name}/y{yaw:+03d}_p{pitch:+03d}"
+                stem = f"{plate_name}_{color_name}/y{yaw:+03d}_p{pitch:+03d}" + (f"_c{tilt[0]:+03d}" if tilt else "")
 
                 # Beauty pass.
                 set_material(bars, bar_mat)
@@ -361,6 +377,8 @@ def main():
 
                 entry = {"file": stem + ".png", "plate": plate_name, "size": model_name,
                          "color": color_name, "yaw": yaw, "pitch": pitch}
+                if tilt:
+                    entry["camera"] = tilt[0]
                 for key, points in pts.items():
                     px = []
                     for pt in points:

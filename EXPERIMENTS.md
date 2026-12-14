@@ -29,6 +29,7 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | 2 | `data/synth2/train` | `runs/v2_all` | + light, distractors, body, blur, size, pairs |
 | 3, scored on the blind footage | `data/synth3/train` | `runs/v3` | + legible, lookalikes |
 | 4, **current** | `data/synth4/train` | `runs/v4` | size and legible replaced by taper; nothing else |
+| 5, candidate | `data/synth5/train` | `runs/v5` | - body; + mount, dark, overexposed, cover, worn |
 
 Each has 20,000 images. Both models train for 10 epochs, and the epoch with the lowest
 loss on synthetic validation images is kept.
@@ -49,6 +50,24 @@ Result: 0.746 against a needed 0.677 (two runs, mean 0.667, 0.010 apart), so **v
 replaces version 3**. False alarms fell (model 1: 455 to 339, model 2: 696 to 537). The cost is
 the smallest plates: of 195 under 12 px wide, model 1 finds 82 instead of 124, model 2 60
 instead of 105. Version 4 has no blind score: that footage was already used for version 3.
+
+Why version 5 is being tried, and where each change comes from:
+
+| Change | Reason | Source |
+|---|---|---|
+| no body | flat panels only appeared behind plates; leaving them out changed nothing (+0.005) | leave-one-out run |
+| mount | plates face 15 degrees up, no roll, 4 plates 90 degrees apart; any yaw to 70 degrees | 2026 robot manual S149 (same in 2027) |
+| dark | robot cameras run at low exposure | Nathan |
+| overexposed | real red bars are often white in the middle (55% of them, 5% in training), and model 1 then calls 26% of the plates blue or grey | **development footage** |
+| cover | a mouse cursor on the plate cut model 1's finds from 83% to 34% | live test, then development footage |
+| worn | stickers get scratched and dirty | Nathan |
+
+The amounts (45% overexposed, 30% covered, 60% worn, 80% dark) are round guesses, not matched
+to any footage. Rule set before scoring: version 5 replaces version 4 only if its average AP on
+the development footage beats 0.746 by more than 0.010. Reported next to it, not part of the
+rule: how often red plates get the right colour, and finds at 50 to 70 degrees of yaw on new
+synthetic images. The development footage includes a plate carried by hand, which version 5
+shows less often than version 4 does.
 
 ## Real footage
 

@@ -19,10 +19,22 @@ On top of that, --features adds effects seen in real robot-camera footage
     legible      no plate narrower than MIN_LEGIBLE_PX as seen in the image;
                  below that only two specks are left and the label is misleading
     lookalikes   unlabelled bright text, clusters of small lights, rows of bars
-Version 4 only, not on by default (replaces size and legible when given):
+Version 4, not on by default (replaces size and legible when given):
     taper        plate width as seen follows one smooth bump, most common around
                  30 px and fading out towards 9 and 300 px. "legible" instead moved
                  every smaller plate to exactly 9 px, which made 1 in 6 plates tiny
+Version 5, "--features v5" (version 4 without body, plus these):
+    mount        85% of plates are mounted as the robot manual says: no roll, facing 15
+                 degrees upwards, any yaw to 70 degrees equally often. A second plate
+                 on the same robot is turned 90 degrees from the first and has the same
+                 number. The other 15% keep free angles (ramps, loose plates)
+    dark         four of five images have a low camera exposure
+    overexposed  in 45% of images the lit bars are far too bright for the camera: whitish
+                 centre, large coloured glow. Equally often for red and blue, and only up
+                 to 60 degrees of yaw, where both bars can be seen
+    cover        something in front of 30% of plates: cables, parts, hands, small
+                 shapes. The same things also appear away from plates
+    worn         scratches, dirt, chips, fading and glare on 60% of stickers
 
 Output:
     <out>/images/000000.jpg ...
@@ -53,7 +65,9 @@ MIN_LEGIBLE_PX = 9
 
 
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
-EXTRA_FEATURES = ["taper"]
+EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn"]
+VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes"] + EXTRA_FEATURES
+CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
 
 
 def list_backgrounds(*roots):
@@ -99,12 +113,12 @@ def log_uniform(rng, lo, hi):
     return float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
 
 
-def scene_light(rng):
+def scene_light(rng, dark=False):
     """Draw the lighting of one image: (camera exposure, plate light BGR, background light BGR).
 
     The light values multiply linear brightness. Arena backgrounds are darker than
     the lit plates, and arena light is often blue or purple."""
-    level = log_uniform(rng, 0.08, 1.6)
+    level = log_uniform(rng, 0.015, 0.2) if dark else log_uniform(rng, 0.08, 1.6)
     exposure = float(np.clip(level * np.exp(rng.normal(0, 0.6)), 0.15, 1.0))     # sets the LED brightness
     kind = rng.random()
     if kind < 0.45:                                          # near neutral
@@ -217,11 +231,108 @@ def draw_body(canvas, box, light, rng, taken):
         canvas[:] = canvas * (1 - mask[..., None]) + np.clip(colour * ramp[..., None], 0, 1) * mask[..., None]
 
 
-def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, features=(), beside=None):
+def wear_sticker(rgba, led, plate, rng):
+    """Scratches, dirt, chips, fading and glare on a plate render (uint8 BGRA, light bars left alone)."""
+    size = rgba.shape[0]
+    img = rgba[..., :3].astype(np.float32)
+    face = np.zeros((size, size), np.uint8)
+    cv2.fillPoly(face, [plate.round().astype(np.int32)], 255)
+    where = (face > 0) & (rgba[..., 3] > 0) & (True if led is None else led == 0)
+    if not where.any():
+        return rgba
+    unit = float(np.linalg.norm(plate[1] - plate[0]))        # plate height in pixels
+    lo, hi = plate.min(0), plate.max(0)
+    worn = img.copy()
+    if rng.random() < 0.5:                                   # fading
+        mean = worn[where].mean(0)
+        worn = mean + (worn - mean) * rng.uniform(0.45, 1.0)
+    if rng.random() < 0.6:                                   # dirt in soft patches
+        n = int(rng.integers(3, 12))
+        patches = cv2.resize(rng.random((n, n)).astype(np.float32), (size, size), interpolation=cv2.INTER_CUBIC)
+        strength = rng.uniform(0.2, 0.8)
+        dust = np.float32([70, 90, 100]) * rng.uniform(0.3, 1.3)
+        amount = np.clip(patches * 1.6 - 0.6, 0, 1)[..., None] * strength
+        worn = worn * (1 - amount) + dust * amount
+    for _ in range(int(rng.integers(0, 16))):                # scratches
+        a = rng.uniform(lo, hi)
+        step = unit * log_uniform(rng, 0.05, 0.7) * np.array([np.cos(t := rng.uniform(0, 2 * np.pi)), np.sin(t)])
+        points = np.array([a, a + step / 2 + rng.normal(0, 0.02, 2) * unit, a + step])
+        line = np.zeros((size, size), np.uint8)
+        cv2.polylines(line, [(points * 16).round().astype(np.int32)], False, 255, max(1, int(unit * log_uniform(rng, 0.004, 0.02))), cv2.LINE_AA, 4)
+        amount = line[..., None].astype(np.float32) / 255 * rng.uniform(0.3, 0.95)
+        worn = worn * (1 - amount) + float(rng.choice([15, 110, 190])) * amount
+    for _ in range(int(rng.integers(0, 5))):                 # chipped spots
+        spot = rng.uniform(lo, hi) + rng.normal(0, 1, (6, 2)) * unit * log_uniform(rng, 0.01, 0.06)
+        cv2.fillConvexPoly(worn, cv2.convexHull(spot.astype(np.float32)).round().astype(np.int32), [float(rng.choice([12, 60, 150]))] * 3)
+    if rng.random() < 0.25:                                  # reflection of a lamp
+        c, r = rng.uniform(lo, hi), unit * rng.uniform(0.1, 0.5)
+        yy, xx = np.mgrid[:size, :size].astype(np.float32)
+        c = c.tolist()
+        worn = worn + (rng.uniform(40, 160) * np.exp(-((xx - c[0]) ** 2 + ((yy - c[1]) * rng.uniform(1, 4)) ** 2) / (2 * r * r)))[..., None]
+    out = rgba.copy()
+    out[..., :3][where] = np.clip(worn, 0, 255)[where].round().astype(np.uint8)
+    return out
+
+
+def add_cover(canvas, centre, unit, light, rng, photo, plate=None, bars=None):
+    """Draw something in front of the picture: a cable, a part, a hand-like shape or a small mark.
+
+    plate, bars: corners of the plate behind it. At least 60% of the plate and 40% of each
+    light bar stay visible, otherwise another shape is tried."""
+    photo = photo.astype(np.float32) / 255
+    for _ in range(10):
+        mask = np.zeros((SIZE, SIZE), np.float32)
+        kind = rng.choice(["cable", "part", "hand", "mark"], p=[0.35, 0.25, 0.2, 0.2])
+        away = rng.uniform(0, 2 * np.pi)
+        side = np.array([np.cos(away), np.sin(away)])
+        if kind == "cable":
+            across = np.array([-side[1], side[0]])
+            mid = centre + side * unit * rng.uniform(-0.4, 0.4)
+            t = np.linspace(-1, 1, 24)[:, None]
+            points = mid + across * t * unit * rng.uniform(0.7, 2.0) + side * (t ** 2 - 0.3) * unit * rng.uniform(-0.5, 0.5)
+            cv2.polylines(mask, [(points * 16).round().astype(np.int32)], False, 1.0,
+                          max(1, int(round(unit * log_uniform(rng, 0.02, 0.12)))), cv2.LINE_AA, 4)
+        elif kind == "part":
+            half = unit * rng.uniform(0.15, 0.8, 2)
+            box = cv2.boxPoints(((0, 0), (float(2 * half[0]), float(2 * half[1])), float(rng.uniform(0, 90))))
+            box = box + centre + side * unit * rng.uniform(0.3, 1.0)
+            cv2.fillConvexPoly(mask, (box * 16).round().astype(np.int32), 1.0, cv2.LINE_AA, 4)
+        elif kind == "hand":
+            for finger in range(int(rng.integers(1, 5))):
+                tip = centre + side * unit * rng.uniform(0.15, 0.6) + np.array([-side[1], side[0]]) * unit * 0.2 * (finger - 1.5)
+                cv2.line(mask, tuple((tip * 16).astype(int).tolist()), tuple(((tip + side * unit) * 16).astype(int).tolist()), 1.0,
+                         max(1, int(unit * rng.uniform(0.12, 0.2))), cv2.LINE_AA, 4)
+        else:
+            shape = rng.normal(0, 1, (int(rng.integers(3, 7)), 2)) * unit * log_uniform(rng, 0.04, 0.14)
+            shape = shape + centre + rng.normal(0, 0.3, 2) * unit
+            cv2.fillPoly(mask, [(shape * 16).round().astype(np.int32)], 1.0, cv2.LINE_AA, 4)
+        if plate is not None:
+            face = np.zeros((SIZE, SIZE), np.uint8)
+            cv2.fillPoly(face, [np.int32(np.round(plate))], 1)
+            hidden = float((mask * face).sum() / max(face.sum(), 1))
+            along = [np.linspace(a, b, 12).round().astype(int).clip(0, SIZE - 1) for a, b in ((bars[0], bars[1]), (bars[3], bars[2]))]
+            if not 0.01 < hidden < 0.4 or any(mask[p[:, 1], p[:, 0]].mean() > 0.6 for p in along):
+                continue
+        break
+    else:
+        return
+    if kind == "hand":
+        skin = np.float32([0.25, 0.4, 0.75]) * log_uniform(rng, 0.25, 1.0)
+        look = (skin if rng.random() < 0.7 else np.float32([0.05] * 3)) * (0.6 + 0.8 * photo.mean(2, keepdims=True))
+    elif kind == "part" and rng.random() < 0.6:
+        look = photo ** 2.2
+    else:                                                    # plain colour: mostly black, some white or bright
+        look = np.float32(rng.choice([0.02, 0.1, 0.8], p=[0.6, 0.2, 0.2]) * rng.uniform(0.5, 1.2, 3)) * np.ones_like(photo)
+    look = np.clip(look * np.float32(light) * log_uniform(rng, 0.7, 1.4), 0, 1) ** (1 / 2.2)
+    canvas[:] = canvas * (1 - mask[..., None]) + look * mask[..., None]
+
+
+def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, features=(), beside=None, overexposed=False):
     """Paste one plate onto canvas (float BGR 0-1, edited in place). Returns its label or None.
 
     light: BGR light on the plate; None = the camera exposure alone.
-    beside: label of a plate on the same robot, to put this one next to."""
+    beside: label of a plate on the same robot, to put this one next to.
+    overexposed: light bars far brighter than the camera can record."""
     src = raw_dir / entry["file"]
     rgba = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
     mask_path = src.with_name(src.stem + "_led.png")
@@ -230,8 +341,16 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
     plate = np.array(entry["plate_tl_bl_br_tr"], np.float32)
     bar_len = float((np.linalg.norm(bars[1] - bars[0]) + np.linalg.norm(bars[2] - bars[3])) / 2)
     look = random_look(rng, exposure=exposure)
+    if overexposed:
+        look.update(led_gain=log_uniform(rng, 40, 160), bloom=float(rng.uniform(0.05, 0.14)), hot=0.0,
+                    tail=float(rng.uniform(0.05, 0.2)), scatter=float(rng.uniform(0.4, 0.75)))
+    if "worn" in features and rng.random() < 0.6:
+        rgba = wear_sticker(rgba, led, plate, rng)
     if light is not None:
         look["exposure"] = light * log_uniform(rng, 0.7, 1.4)
+        if "dark" in features and (entry["color"] == "off" or abs(entry["yaw"]) > 60):
+            # Without two lit bars the sticker must be visible, or the label has nothing to show for it.
+            look["exposure"] = look["exposure"] * max(1.0, 0.06 / float(np.mean(look["exposure"])))
         look["led_bgr"] = random_led_bgr(entry["color"], rng)
     out = camera_look(rgba, led, entry["color"], bar_len=bar_len, **look).astype(np.float32) / 255
 
@@ -245,17 +364,20 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
         target = beside["front_px"] * rng.uniform(0.85, 1.15)
     if "taper" in features:
         seen = 0.0                                           # width between the bars in the image
-        while not MIN_LEGIBLE_PX <= seen <= MAX_PLATE_PX:
+        while not MIN_LEGIBLE_PX <= seen <= MAX_PLATE_PX / (front_gap / gap if "mount" in features else 1):
             seen = float(np.exp(rng.normal(np.log(30), 0.8)))
         target = seen * front_gap / gap
         if beside:
-            target = beside["front_px"] * rng.uniform(0.85, 1.15)
+            target = beside["front_px"] * (rng.uniform(0.95, 1.05) if "mount" in features else rng.uniform(0.85, 1.15))
             if target * gap / front_gap < MIN_LEGIBLE_PX:
                 return None                                  # turned too far to read: leave it out
     elif "legible" in features:
         target = max(target, MIN_LEGIBLE_PX * front_gap / gap)
     scale = target / front_gap
+    mounted = "camera" in entry
     roll = float(rng.normal(0, 6))
+    if "mount" in features:
+        roll = float(rng.normal(0, 1.5 if mounted else 10))
     src_size = rgba.shape[0]
     dst_size = max(4, int(round(src_size * scale)))
     scale = dst_size / src_size
@@ -274,6 +396,10 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
     for _ in range(20):
         if beside:
             step = target * np.array([rng.choice([-1, 1]) * rng.uniform(1.0, 2.6), rng.normal(0, 0.15)])
+            if mounted:                                      # both on a circle round the robot's centre
+                radius = rng.uniform(1.0, 1.7) if entry["size"] == "large" else rng.uniform(1.6, 2.8)
+                turn = np.sin(np.radians(entry["yaw"])) - np.sin(np.radians(beside["yaw"]))
+                step = target * np.array([radius * turn, rng.normal(0, 0.08)])
             centre = np.mean(beside["lightbar_tl_bl_br_tr"], 0) + step
             if not (0.04 * SIZE < centre.min() and centre.max() < 0.96 * SIZE):
                 continue
@@ -298,10 +424,15 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
     fg = premult[b0 - y0:b1 - y0, a0 - x0:a1 - x0]
     canvas[b0:b1, a0:a1] = fg[..., :3] + canvas[b0:b1, a0:a1] * (1 - fg[..., 3:])
 
+    if "cover" in features and rng.random() < 0.3:
+        corners = move(plate, off)
+        add_cover(canvas, corners.mean(0), float(np.linalg.norm(corners[1] - corners[0])), light if light is not None else exposure,
+                  rng, random_background(_shared["backgrounds"], rng), corners, move(bars, off))
     return dict(type=entry["plate"], color=entry["color"], yaw=entry["yaw"], pitch=entry["pitch"], front_px=round(target, 1),
                 gap_px=round(float(np.linalg.norm(move(bars, off)[[0, 1]].mean(0) - move(bars, off)[[2, 3]].mean(0))), 1),
                 lightbar_tl_bl_br_tr=move(bars, off).round(2).tolist(),
                 plate_tl_bl_br_tr=move(plate, off).round(2).tolist(),
+                **({"camera": entry["camera"]} if mounted else {}),
                 look={k: np.round(v, 3).tolist() for k, v in look.items()})
 
 
@@ -346,6 +477,25 @@ def _init_worker(seed, raw_dir, bg_roots, out, features=(), bg_split="all"):
     _shared.update(seed=seed, raw_dir=raw_dir, out=Path(out),
                    entries=json.loads((raw_dir / "labels.json").read_text()),
                    features=features, backgrounds=split_backgrounds(list_backgrounds(*bg_roots), bg_split))
+    if "mount" in features:
+        folder = (raw_dir.parent / "renders_mounted").resolve()
+        _shared["mounted"] = {(e["plate"], e["color"], e["yaw"], e["camera"]): dict(e, file=str(folder / e["file"]))
+                              for e in json.loads((folder / "labels.json").read_text())}
+
+
+def mounted_view(entry, beside, rng, max_yaw=70):
+    """Swap a drawn plate for a view the robot manual allows (or keep its free angle, 15%).
+
+    Returns (entry, beside). Plates of one robot have the same number and face 90 degrees apart."""
+    views = _shared["mounted"]
+    if beside and beside.get("camera") is not None and abs(beside["yaw"]) >= 90 - max_yaw:
+        yaw = beside["yaw"] - 90 if beside["yaw"] > 0 else beside["yaw"] + 90
+        return views[beside["type"], beside["color"], yaw, beside["camera"]], beside
+    if rng.random() < 0.15:
+        return entry, None
+    yaw = int(rng.integers(-max_yaw // 5, max_yaw // 5 + 1)) * 5
+    camera = int(rng.choice(list(CAMERA_SHARE), p=list(CAMERA_SHARE.values())))
+    return views[entry["plate"], entry["color"], yaw, camera], None
 
 
 def make_image(i):
@@ -355,9 +505,10 @@ def make_image(i):
     features = _shared["features"]
     plate_light = None
     if "light" in features:
-        exposure, plate_light, bg_light = scene_light(rng)
+        exposure, plate_light, bg_light = scene_light(rng, "dark" in features and rng.random() < 0.8)
     else:
         bg_light = exposure = float(np.exp(rng.uniform(np.log(0.15), np.log(1.0))))
+    overexposed = "overexposed" in features and rng.random() < 0.45
     canvas = expose(random_background(_shared["backgrounds"], rng), np.float32(bg_light))
     if "distractors" in features:
         add_distractors(canvas, rng)
@@ -375,9 +526,18 @@ def make_image(i):
                 continue
             if beside or entry["color"] != "off" or rng.random() < 0.2:
                 break
-        label = place_plate(canvas, entry, _shared["raw_dir"], exposure, rng, taken, plate_light, features, beside)
+        if "mount" in features:
+            # Past 60 degrees one bar is hidden. Overexposed, the other would be a lone white bar.
+            entry, beside = mounted_view(entry, beside, rng, 60 if overexposed else 70)
+        label = place_plate(canvas, entry, _shared["raw_dir"], exposure, rng, taken, plate_light, features, beside, overexposed)
         if label:
             plates.append(label)
+    if "cover" in features and rng.random() < 0.3:           # the same shapes where there is no plate
+        for _ in range(int(rng.integers(1, 4))):
+            spot, unit = rng.uniform(0, SIZE, 2), log_uniform(rng, 10, 120)
+            if all(np.abs(spot - ((t[:2] + t[2:]) / 2)).max() > 2.2 * unit + np.ptp(t.reshape(2, 2), 0).max() / 2 for t in taken):
+                add_cover(canvas, spot, unit, plate_light if plate_light is not None else exposure, rng,
+                          random_background(_shared["backgrounds"], rng))
     img = (camera_noise(canvas, rng, features) * 255).round().astype(np.uint8)
     name = f"{i:06d}"
     cv2.imwrite(str(out / "images" / f"{name}.jpg"), img,
@@ -420,9 +580,11 @@ def main():
                    default=["data/backgrounds/coco_val2017", "data/backgrounds/indoor67"])
     p.add_argument("--bg-split", choices=["all", "train", "val"], default="all",
                    help="keep training and validation images on different backgrounds")
-    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none"])
+    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5"])
     p.add_argument("--relabel", action="store_true", help="only rewrite the label files of --out")
     args = p.parse_args()
+    if "v5" in args.features:
+        args.features = VERSION_5
     if args.relabel:
         relabel(args.out)
         print("relabelled", args.out)
