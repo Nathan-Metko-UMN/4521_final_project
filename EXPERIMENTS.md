@@ -296,6 +296,29 @@ result counts as confirmed if that run is also above 0.837. Only then does `dete
 `detect.py` now uses Model 1 Aug from `runs/v6` (the first run) by default. Every number here is from
 development footage that guided many choices. Northstar frames remain the only clean test.
 
+## Version 7: very dark images and tilt (2026-12-14)
+
+Model 1 Aug still misses many plates that are tilted, and the version 6 images have almost no
+plates where the sticker is barely visible. Two changes, same network:
+
+- **4,000 very dark images** (`--features v6 faint`) on top of the 20,000 version 6 images: the
+  sticker is almost black and the light bars have no glow.
+- **Random tilt** while training: half of the images are turned by up to 30 degrees, the other
+  half stays level.
+
+Training now stops by itself: when the score on the synthetic validation images has not improved
+for 6 epochs, it stops and keeps the best epoch (at most 40). Real footage is never used for this,
+otherwise it would no longer be a fair test.
+
+**Rule, written before training.** Two runs (seeds 0 and 1). The average of both replaces the
+current model only if all three hold (`tools/check_weak_spots.py`):
+
+| | Current model (two runs) | Needed |
+|---|---|---|
+| Real footage, average AP | 0.920 | at least 0.900 (not clearly worse; two runs differ by about 0.02) |
+| Real plates tilted more than 20 degrees, found | 64.8% | at least 70% |
+| Very dark synthetic images, AP | 0.922 | higher than 0.922 |
+
 ## Timeline (2026-12-13)
 
 | Commit | What |

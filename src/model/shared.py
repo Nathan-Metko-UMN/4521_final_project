@@ -329,8 +329,9 @@ def validate_loss(model, loader, device):
 
 
 def train(model, train_loader, val_loader, device, epochs=80, lr=1e-3, weight_decay=1e-4,
-          warmup_epochs=1, amp=True, ckpt="best.pt", log_every=50):
+          warmup_epochs=1, amp=True, ckpt="best.pt", log_every=50, patience=None):
     """AdamW + linear warmup + cosine decay. Saves the epoch with the lowest validation loss.
+    patience: stop early when the validation loss has not improved for this many epochs.
     Returns a per-epoch history of every loss term (for the training-curve figure)."""
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     total_steps = epochs * len(train_loader)
@@ -344,7 +345,7 @@ def train(model, train_loader, val_loader, device, epochs=80, lr=1e-3, weight_de
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda)
     use_amp = amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-    history, best = [], float("inf")
+    history, best, best_epoch = [], float("inf"), 0
 
     for epoch in range(epochs):
         model.train()
@@ -364,11 +365,14 @@ def train(model, train_loader, val_loader, device, epochs=80, lr=1e-3, weight_de
                             **{f"val_{k}": v for k, v in val_parts.items()}))
         saved = ""
         if val_parts["total"] < best:
-            best = val_parts["total"]
+            best, best_epoch = val_parts["total"], epoch
             torch.save(model.state_dict(), ckpt)
             saved = "  (saved)"
         print(f"epoch {epoch}: train {train_parts['total']:.4f}  val {val_parts['total']:.4f}  "
               f"[{time.time() - t0:.0f}s]{saved}")
+        if patience and epoch - best_epoch >= patience:
+            print(f"stopped: no better validation loss for {patience} epochs, keeping epoch {best_epoch}")
+            break
     return history
 
 

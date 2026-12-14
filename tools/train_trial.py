@@ -28,8 +28,10 @@ def main():
     p.add_argument("--version", choices=["regular", "simple"], required=True)
     p.add_argument("--epochs", type=int, default=10)
     p.add_argument("--models", nargs="+", default=["model1", "model2"])
-    p.add_argument("--train", default="data/synth/train")
-    p.add_argument("--val", default="data/synth/val")
+    p.add_argument("--train", nargs="+", default=["data/synth/train"], help="one or more folders, mixed together")
+    p.add_argument("--val", nargs="+", default=["data/synth/val"])
+    p.add_argument("--patience", type=int, help="stop when validation has not improved for this many epochs")
+    p.add_argument("--tilt", type=float, default=0, help="model1_aug: also turn half of the images by up to this many degrees")
     p.add_argument("--run", help="folder under runs/ for the checkpoints (default: the version name)")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--seed", type=int, default=0, help="random seed for the starting weights and batch order")
@@ -50,8 +52,13 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out = ROOT / "runs" / (args.run or args.version)
     out.mkdir(parents=True, exist_ok=True)
-    train_loader = shared.make_loader(str(ROOT / args.train), batch_size=args.batch, shuffle=True)
-    val_loader = shared.make_loader(str(ROOT / args.val), batch_size=args.batch)
+
+    def loader_for(folders, shuffle=False):
+        data = torch.utils.data.ConcatDataset([shared.ArmorDataset(str(ROOT / f)) for f in folders])
+        return torch.utils.data.DataLoader(data, batch_size=args.batch, shuffle=shuffle, num_workers=2,
+                                           collate_fn=shared.collate, pin_memory=torch.cuda.is_available())
+
+    train_loader, val_loader = loader_for(args.train, shuffle=True), loader_for(args.val)
     fps_fn = getattr(shared, "benchmark_fps", None) or shared.measure_fps
 
     for name in args.models:
@@ -66,9 +73,9 @@ def main():
         loader = train_loader
         if name == "model1_aug":                     # same images, with random colour and scale changes
             from model1_aug import make_train_loader
-            loader = make_train_loader(str(ROOT / args.train), batch_size=args.batch)
+            loader = make_train_loader([str(ROOT / f) for f in args.train], batch_size=args.batch, tilt=args.tilt)
         history = shared.train(model, loader, val_loader, device, epochs=args.epochs,
-                               lr=1e-3, ckpt=ckpt)
+                               lr=1e-3, ckpt=ckpt, **(dict(patience=args.patience) if args.patience else {}))
         minutes = (time.time() - t0) / 60
         model.load_state_dict(torch.load(ckpt, map_location=device))
         metrics, records = shared.evaluate(model, val_loader, device)
