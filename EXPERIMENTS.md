@@ -29,7 +29,7 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | 2 | `data/synth2/train` | `runs/v2_all` | + light, distractors, body, blur, size, pairs |
 | 3, scored on the blind footage | `data/synth3/train` | `runs/v3` | + legible, lookalikes |
 | 4, **current** | `data/synth4/train` | `runs/v4` | size and legible replaced by taper; nothing else |
-| 5, candidate | `data/synth5/train` | `runs/v5` | - body; + mount, dark, overexposed, cover, worn |
+| 5, rejected | `data/synth5/train` | `runs/v5` | - body; + mount, dark, overexposed, cover, worn |
 
 Each has 20,000 images. Both models train for 10 epochs, and the epoch with the lowest
 loss on synthetic validation images is kept.
@@ -65,11 +65,28 @@ Why version 5 is being tried, and where each change comes from:
 The amounts (70% low exposure, 80% of the rest overexposed, 10% covered, 60% worn) are round
 guesses, not matched to any footage. They were changed once after Nathan looked at sample
 images and before anything was trained: bright bars now need a high exposure, and less is covered.
- Rule set before scoring: version 5 replaces version 4 only if its average AP on
+Rule set before scoring: version 5 replaces version 4 only if its average AP on
 the development footage beats 0.746 by more than 0.010. Reported next to it, not part of the
 rule: how often red plates get the right colour, and finds by yaw on new synthetic images,
 including those with one visible bar. The development footage includes a plate carried by hand, which version 5
 shows less often than version 4 does.
+
+Result: 0.660 against 0.746, so **version 4 stays**. What changed, version 4 to version 5:
+
+| | Model 1 | Model 2 |
+|---|---|---|
+| Red plates given the right colour, development footage | 79% to **90%** | 93% to **98%** |
+| Synthetic plates at 65 to 75 degrees (one bar) found | 28% to **92%** | 30% to **90%** |
+| False alarms, development footage | 339 to 612 | 537 to 797 |
+| Unlit plates found, of 325 | 207 to 157 | 140 to 100 |
+| Plates 12 to 30 px wide found, of 942 | 701 to 642 | 682 to 631 |
+
+The yaw images are drawn like version 5's training images, so that row favours version 5.
+60 random false alarms of model 1 per version, sorted by eye without knowing the version:
+yellow balls (projectiles) on the floor 1 to 11; the gap between two plates of one robot 13 and
+12; possibly a real plate with one visible bar, which the footage does not label, 3 to 6. One
+person's sorting of a small sample, so rough. Several changes were made at once, so this does
+not show which one caused what.
 
 ## Real footage
 
@@ -104,6 +121,7 @@ Average precision (AP): 0 to 1, higher is better, needs no confidence cutoff.
 | 2 | 0.623 | 0.507 | 0.721 | 0.540 | 0.598 |
 | 3 | 0.700 | 0.534 | 0.788 | 0.665 | 0.672 |
 | 4 | 0.764 | 0.674 | 0.815 | 0.730 | **0.746** |
+| 5 | 0.659 | 0.555 | 0.767 | 0.660 | 0.660 |
 
 **Final footage, version 1 against version 3, scored after the choice**
 
@@ -130,7 +148,9 @@ model 2 42%), and red plates in `qdu_gimbal_0507`, where model 1 gets the colour
 | `71099aa` | Final scoring on blind and held-out footage |
 | after that | Leave-one-out runs, development footage only |
 | `6ecaebb` | Version 4 generator and its rule, before it was scored |
-| 2026-12-14 | Version 4 chosen on development footage |
+| `85853d2` | Version 4 chosen on development footage |
+| `1cd7405` | Version 5 generator and its rule, before it was scored |
+| 2026-12-14 | Version 5 scored on development footage and rejected |
 
 The first baseline scorings, earlier that day, came before `real_eval_log.csv` existed and
 are not in it.
