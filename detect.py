@@ -363,9 +363,11 @@ def pick_camera(text):
         return next((i for i, name in enumerate(names) if text.lower() in name.lower()), None)
     if len(names) > 1:
         print("Cameras:", *(f"  {i}  {name}" for i, name in enumerate(names)), sep="\n")
-        if sys.stdin.isatty():
+        try:
             answer = input("Which number? [0] ").strip()
-            return int(answer) if answer.isdigit() else 0
+        except EOFError:                                      # started without a keyboard, e.g. from a script
+            answer = ""
+        return int(answer) if answer.isdigit() else 0
     return 0
 
 
