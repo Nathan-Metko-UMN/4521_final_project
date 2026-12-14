@@ -15,7 +15,7 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | Colour, yaw and gap comparison | `tools/compare_yaw_color.py` |
 | One-bar boxes and the score | `tools/count_one_bar.py` |
 | Leave-one-out runs | `tools/ablation.py` |
-| **Leave-one-out results** (updates itself while running) | `results/ablation.md` |
+| **Leave-one-out results** (finished) | `results/ablation.md` |
 | Picture page of the data and results | open `figures/results/index.html`; rebuild with `python tools/results_page/build.py` |
 | Detections on random real frames, original above new (do not publish) | `runs/v3/real_before_after_model1.jpg`, `..._model2.jpg` |
 | Every real-footage scoring run, in time order | `real_eval_log.csv` |
@@ -53,6 +53,18 @@ Result: 0.746 against a needed 0.677 (two runs, mean 0.667, 0.010 apart), so **v
 replaces version 3**. False alarms fell (model 1: 455 to 339, model 2: 696 to 537). The cost is
 the smallest plates: of 195 under 12 px wide, model 1 finds 82 instead of 124, model 2 60
 instead of 105. Version 4 has no blind score: that footage was already used for version 3.
+
+**Correction, after the last repeat run.** The third run with every version 3 effect scored
+0.640, so runs that differ only in random seeds are up to 0.032 apart, not 0.010. Each decision
+checked against that:
+
+| Decision | Difference | Still holds? |
+|---|---|---|
+| Version 4 replaces 3 | 0.746 against a mean of 0.658, so 0.088 | yes, the limit is now 0.690 |
+| Version 5 rejected | 0.086 lower than version 4 | yes |
+| Version 6 rejected | 0.018 lower than version 4 | by the rule yes, but **this is within chance: which one is better is not known** |
+
+Versions 4, 5 and 6 were each trained once. The chance range was measured on version 3 only.
 
 Why version 5 is being tried, and where each change comes from:
 
@@ -149,6 +161,11 @@ is not a miss, and detecting one is not a false alarm.
 - The source of the mixed images is unknown. Use them for testing only.
 
 ## Results
+
+**Leave-one-out runs, version 3** (`results/ablation.md`, chance range 0.032): without arena
+light the average falls by 0.273, by far the largest effect. Without pairs it falls by 0.041,
+just outside chance. The other six effects show no measurable change on their own. Blur and
+distractors scored slightly higher when left out (+0.027 and +0.022), also within chance.
 
 Average precision (AP): 0 to 1, higher is better, needs no confidence cutoff.
 
