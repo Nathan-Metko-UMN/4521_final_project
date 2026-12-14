@@ -322,6 +322,17 @@ are not in it.
 2. Version 4 is judged on the development footage only. The blind footage cannot judge it
    fairly any more. Our own Northstar frames are the remaining clean test.
 
+## Which real images count (changed 2026-12-14)
+
+The project only covers sentry, 1 and 3. Boxes on other labelled plates were never counted, but
+images with other robots still caused false alarms, on plates that nobody labelled. From now on
+the main score uses only images where every labelled plate is one of our three types: 1,348 of
+3,662 development images, 1,566 of 2,136 plates. Every run was recounted the same way:
+`results/real_scores.md`. The scores above this section use all images.
+
+The decision for Model 1 Aug also holds with the new count: 0.926 and 0.914 against 0.835 for
+model 1 (three version 3 runs differ by 0.029). YOLO26 small, pretrained, has 0.922.
+
 ## Training graphs and confusion matrices
 
 `tools/charts.py` draws them for every finished run into `figures/charts/` (`count`, then `draw`).

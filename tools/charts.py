@@ -6,7 +6,8 @@ Usage (from the project root):
 
 count skips what it has already counted, so after a new run only that run is added. It needs
 .venv_yolo only for the YOLO runs. It scores nothing new: same frames, same threshold (0.5) and
-same matching as tools/eval_real.py, and it stops if a total differs from the stored score.
+same matching as tools/eval_real.py, and it stops if a total differs from the stored score. The charts and results/real_scores.md use
+only the real images where every labelled plate is a sentry, 1 or 3.
 
 Reading a confusion matrix: each row is a real plate, each column what the model said.
 "missed" = no box on that plate. The last row holds false alarms: boxes where there is no plate.
@@ -36,7 +37,7 @@ NAMES = {"type": ["sentry", "1", "3"], "color": ["blue", "red", "unlit"]}
 def jobs():
     """(run, model, footage) for every finished run and the footage it was scored on."""
     out = []
-    for run, _, data in VERSIONS + [(f"ablation/{r}", "", "") for r, _ in ABLATION]:
+    for run, _, data in VERSIONS + [(f"ablation/{r}", "", "") for r, _ in ABLATION] + [("v6_seed1", "", "")]:
         for m in MODELS:
             if (ROOT / "runs" / run / f"{m}_results.json").exists():           # written when training is finished
                 out += [(run, m, s) for s in ("dev", "dev_mixed")]
@@ -84,6 +85,10 @@ def mix_ups(shared, det, gt, table):
             table["color"][int(gt[g, 0])][3] += 1
 
 
+def blank():
+    return dict(type=[[0] * 4 for _ in range(4)], color=[[0] * 4 for _ in range(4)])
+
+
 def count():
     import torch
 
@@ -102,8 +107,8 @@ def count():
                 nets[run, model] = Yolo(run, shared)
             else:
                 net = E.load_model(classes[model], run, model, device)
-                nets[run, model] = lambda x, net=net: net.decode(net(x.to(device)), 0.5)
-            tables[run, model] = dict(type=[[0] * 4 for _ in range(4)], color=[[0] * 4 for _ in range(4)])
+                nets[run, model] = lambda x, net=net: net.decode(net(x.to(device)), 0.02)
+            tables[run, model] = dict(every=blank(), ours=blank(), dets=[], plates=[])
         folders = [ROOT / "data" / footage / "val"] if footage.startswith("synth") else [E.REAL / g for g in E.SPLITS[footage]]
         print(footage, len(nets), "models", flush=True)
         for folder in folders:
@@ -112,15 +117,47 @@ def count():
                     with torch.no_grad():
                         found = net(images)
                     for det, gt in zip(found, labels):
-                        mix_ups(shared, det, gt, tables[key])
+                        t = tables[key]
+                        mix_ups(shared, det, gt, t["every"])
+                        if E.only_ours(gt):
+                            mix_ups(shared, det, gt, t["ours"])
+                            d, p = E.match_frame(shared, det, gt)
+                            t["dets"] += d
+                            t["plates"] += p
         for (run, model), t in tables.items():
-            a = np.array(t["type"])
+            a = np.array(t["every"]["type"])
             got, want = (int(a[:3, :3].sum()), int(a[3].sum()), int(a[:3].sum())), stored(run, model, footage)
             print(f"  {run:24s} {model:12s} found {got[0]} false alarms {got[1]} plates {got[2]}  "
                   + ("same as stored" if got == want else f"STORED {want}"), flush=True)
             assert want is None or max(abs(g - w) for g, w in zip(got, want)) <= 1, "totals differ from the stored score"
-            done["|".join((run, model, footage))] = t
+            done["|".join((run, model, footage))] = dict(t["ours"], ap=E.average_precision(t["dets"], len(t["plates"])))
         COUNTS.write_text(json.dumps(done))
+
+
+def table(counts):
+    """results/real_scores.md: every run on the images that only show our plates."""
+    rows = []
+    names = [(r, f"images version {n.split(',')[0]}") for r, n, _ in VERSIONS] + [("v6_seed1", "images version 6, second seed")]
+    names += [(f"ablation/{r}", f"version 3, {n}") for r, n in ABLATION] + [(r, n.replace("\n", " ")) for r, n in YOLO]
+    for run, name in names:
+        for m in (*MODELS, "yolo"):
+            got = [counts.get("|".join((run, m, s))) for s in ("dev", "dev_mixed")]
+            if all(got):
+                t = np.sum([g["type"] for g in got], 0)
+                c = np.sum([g["color"] for g in got], 0)
+                rows.append((np.mean([g["ap"] for g in got]), f"| {MODELS.get(m, 'YOLO26')} | {name} | {got[0]['ap']:.3f} | {got[1]['ap']:.3f} | "
+                             f"**{np.mean([g['ap'] for g in got]):.3f}** | {t[:3, :3].sum()} of {t[:3].sum()} | {t[3].sum()} | {c[1, 0]} of {c[1].sum()} |"))
+    out = ROOT / "results/real_scores.md"
+    out.write_text("""# Scores on real footage, only images with our plates
+
+Made by `tools/charts.py draw`. Only images where every labelled plate is a sentry, 1 or 3 are
+used: 1,348 of 3,662 development images. AP is average precision, 1 is perfect. Counts are at
+confidence 0.5. Best first. Development footage: it guided choices, so it is not a clean test.
+
+| Model | Trained on | dev AP | dev_mixed AP | Average | Plates found | False alarms | Red called blue |
+|---|---|---|---|---|---|---|---|
+""" + "\n".join(r for _, r in sorted(rows, key=lambda r: -r[0])) + "\n", encoding="utf-8")
+    print("wrote", out.relative_to(ROOT))
 
 
 # ---- draw -----------------------------------------------------------------------------------
@@ -271,6 +308,7 @@ def matrices(plt, counts, name, title, note, panels, cols):
 def draw():
     plt = setup()
     counts = json.loads(COUNTS.read_text())
+    table(counts)
     two = ("model1", "model2")
     log = "Each panel is one training run. A gap that opens between the lines means the model is memorising its training images.\n"
     curves(plt, "training_versions.png", "Training, image versions 1 to 6",
@@ -297,7 +335,7 @@ def draw():
 
     dev = ["dev", "dev_mixed"]
     read = "Rows: the real plate. Columns: what the model said. Dark diagonal = right. "
-    foot = read + "Percentages are shares of the row.\nReal development footage, 2,136 plates, confidence above 0.5. The last row counts boxes where there is no plate."
+    foot = read + f"Percentages are shares of the row.\nReal development images that only show our three plate types, {sum(np.sum(counts[f'v4|model1|{s}']['type'][:3]) for s in dev):,} plates, confidence above 0.5. The last row counts boxes where there is no plate."
     for kind, word in (("type", "Plate type"), ("color", "Colour")):
         matrices(plt, counts, f"confusion_{kind}_versions.png", f"{word} on real footage, image versions 1 to 6", foot,
                  [(f"{MODELS[m]}, version {n.split(',')[0]}", r, m, dev, kind) for m in two for r, n, _ in VERSIONS], 6)
@@ -308,12 +346,12 @@ def draw():
         matrices(plt, counts, f"confusion_{kind}_yolo.png", f"{word} on real footage, our models and YOLO26", foot,
                  ours + [(n, r, "yolo", dev, kind) for r, n in YOLO if f"{r}|yolo|dev" in counts], 4)
         matrices(plt, counts, f"confusion_{kind}_final.png", f"{word} on the final test footage, version 1 against version 3",
-                 read + "Percentages are shares of the row.\nThis footage was used once, after version 3 was chosen. "
+                 read + "Percentages are shares of the row.\nImages with only our three plate types. This footage was used once, after version 3 was chosen. "
                  "Blind: most frames are three recordings where frames look alike.",
                  [(f"{MODELS[m]}, version {v}\n{t}", r, m, [s], kind) for s, t in (("blind", "blind footage"), ("heldout", "held-out (GKD)"))
                   for m in two for r, v in (("regular", 1), ("v3", 3))], 4)
     matrices(plt, counts, "confusion_synthetic_vs_real_v4.png", "The same models on synthetic and on real images, version 4 (current)",
-             read + "Percentages are shares of the row.\nSynthetic: 1,613 plates in validation images. Real: 2,136 plates in development footage.",
+             read + "Percentages are shares of the row.\nSynthetic: validation images. Real: development images that only show our three plate types.",
              [(f"{MODELS[m]}, {t}\n{k}", "v4", m, f, kk) for kk, k in (("type", "plate type"), ("color", "colour"))
               for m in two for f, t in ((["synth4"], "synthetic"), (dev, "real"))], 4)
 

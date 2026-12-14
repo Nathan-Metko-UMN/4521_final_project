@@ -34,6 +34,9 @@ Rules, so the generator is not fitted to the test frames:
 Choosing between generators: the one with the higher average precision, averaged over
 the dev and dev_mixed splits and over both models, is final. Then heldout and blind
 are scored once.
+Since 2026-12-14 the main score is "OURS": only images where every labelled plate is one of
+our three types. Images that also show a 2, 4, base or other plate are left out, because
+unlabelled plates of other robots there count as false alarms. "ALL" is still reported.
 Every scoring run is added to real_eval_log.csv, so the number of looks is on record.
 """
 import argparse
@@ -152,6 +155,11 @@ def plate_width(c):
     return float(np.linalg.norm(c[3] - c[0]) + np.linalg.norm(c[2] - c[1])) / 2
 
 
+def only_ours(gt):
+    """True if every labelled plate in the frame is a sentry, 1 or 3 of the kind we test."""
+    return bool((gt[:, 1] >= 0).all())
+
+
 def match_frame(shared, det, gt):
     """Returns (detections, plates) for one frame. detections: (score, is_hit) without
     those on ignored plates; plates: one dict per tested plate, hit = matching score."""
@@ -213,6 +221,7 @@ def score(version, run, split, names, thresholds):
     for name in names:
         model = load_model(classes[name], run, name, device)
         D, P = {}, {}
+        ours = ([], [])                                  # only images where every labelled plate is one of ours
         for g in SPLITS[split]:
             D[g], P[g] = [], []
             for imgs, gts in shared.make_loader(str(REAL / g), batch_size=16):
@@ -222,9 +231,13 @@ def score(version, run, split, names, thresholds):
                     d, p = match_frame(shared, det, gt)
                     D[g] += d
                     P[g] += p
+                    if only_ours(gt):
+                        ours[0].extend(d)
+                        ours[1].extend(p)
         D["ALL"], P["ALL"] = sum(D.values(), []), sum(P.values(), [])
+        D["OURS"], P["OURS"] = ours
         for th in thresholds:
-            for g in (D if th == thresholds[0] else ["ALL"]):
+            for g in (D if th == thresholds[0] else ["ALL", "OURS"]):
                 m = summarise(D[g], P[g], th)
                 results[f"{split}/{name}/{g}/{th}"] = m
                 f = lambda v: "  -  " if v is None else f"{v:.3f}"
@@ -232,13 +245,13 @@ def score(version, run, split, names, thresholds):
                       f"colour {f(m['color_acc'])}  type {f(m['type_acc'])}  corner {f(m['corner_err_median'])}  fp {m['fp']}"
                       + (f"\n      size {m['by_size']}  colour {m['by_color']}  type {m['by_type']}" if g == "ALL" and th == thresholds[0] else ""), flush=True)
             if th == 0.5:
-                m = results[f"{split}/{name}/ALL/{th}"]
                 log = ROOT / "real_eval_log.csv"
                 new = not log.exists()
                 with log.open("a", encoding="utf-8") as f:
                     if new:
                         f.write("time,run,model,split,threshold,plates,ap,precision,recall,f1\n")
-                    f.write(f"{time.strftime('%Y-%m-%d %H:%M')},{run},{name},{split},{th},{m['plates']},{m['ap']:.3f},{m['precision']:.3f},{m['recall']:.3f},{m['f1']:.3f}\n")
+                    for tag, m in ((split, results[f"{split}/{name}/ALL/{th}"]), (f"{split}_ours", results[f"{split}/{name}/OURS/{th}"])):
+                        f.write(f"{time.strftime('%Y-%m-%d %H:%M')},{run},{name},{tag},{th},{m['plates']},{m['ap']:.3f},{m['precision']:.3f},{m['recall']:.3f},{m['f1']:.3f}\n")
     out_file.write_text(json.dumps(results, indent=1))
 
 
