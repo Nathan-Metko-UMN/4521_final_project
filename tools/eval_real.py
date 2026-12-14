@@ -15,7 +15,8 @@ Source class = 9 * colour + type, with colours blue, red, unlit, purple and type
 sentry, 1, 2, 3, 4, 5, outpost, base, large base. Only 1 and 3 are tested. All
 other plates are stored as type -1 and ignored: missing one is not a miss, and
 detecting one is not a false alarm. That includes the sentry plates, because this
-footage has an older sentry icon with a different shape, mounted upside down.
+footage (TAber, GKD) has an older sentry icon with a different shape, mounted upside
+down. The rmcv/armor groups have our sentry icon, so there sentry is tested too.
 
 Rules, so the generator is not fitted to the test frames:
   * Real frames are never used for training, for picking the epoch, or for picking
@@ -24,13 +25,19 @@ Rules, so the generator is not fitted to the test frames:
   * GKD groups are scored once for the final generator, and nothing changes after.
     They are not a clean test: frames and brightness/colour statistics from both
     sources were looked at before the generator ranges were chosen.
-  * The clean test is footage nobody looked at while making the generator.
+  * The blind groups (rmcv/armor on Hugging Face) were added after the generator was
+    frozen, and their frames and brightness were not inspected. Score them once, at
+    the end, for the baseline and the final generator together. "mixed_new" has the
+    sequences that share no frame with footage seen before; "mixed_seen", the ones
+    that do, belongs to the development set. Each qdu group is one recording, so its
+    frames are alike, and its labels were made by a model, not by hand.
 Every scoring run is added to real_eval_log.csv, so the number of looks is on record.
 """
 import argparse
 import json
 import shutil
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -43,7 +50,10 @@ REAL = ROOT / "data/real/robot_cameras"
 GROUPS = ["taber_outside1", "taber_inside1", "taber_inside2", "gkd_train", "gkd_test"]
 COLOR_ID = {0: 0, 1: 1, 2: 2, 3: -1}      # blue, red, unlit, purple -> model ids
 TYPE_ID = {1: 1, 3: 2}                    # 1, 3 -> model ids; everything else is ignored (-1)
-SPLITS = {"dev": GROUPS[:3], "heldout": GROUPS[3:]}
+SPLITS = {"dev": GROUPS[:3], "dev_mixed": ["mixed_seen"], "heldout": GROUPS[3:],
+          "blind": ["mixed_new", "qdu_damo", "qdu_gimbal_0507", "qdu_gimbal_0509"]}
+RMCV = ROOT / "data/real/rmcv_armor/data"
+SEEN_SEQUENCES = {"seq0002", "seq0006", "seq0037"}        # of mixed_armor: share frames with TAber/GKD
 SOURCE_TYPES = ["sentry", "1", "2", "3", "4", "5", "outpost", "base", "big base"]
 SIZES = ((0, 12), (12, 30), (30, 80), (80, 1000))
 
@@ -74,6 +84,45 @@ def convert(src):
             (out / "labels" / lf.name).write_text("\n".join(lines))
             n, k = n + 1, k + len(lines)
         print(f"{g}: {n} images, {k} plates")
+
+
+def convert_rmcv():
+    """Unpack the rmcv/armor tar files into labelled groups. Tested: our sentry, 1 and 3."""
+    color_id, type_id = {"blue": 0, "red": 1, "gray": 2}, {"sentry": 0, "1": 1, "3": 2}
+    count = {}
+    for tar_path in sorted(RMCV.glob("*/*/*.tar")):
+        source = tar_path.parent.parent.name
+        with tarfile.open(tar_path) as tar:
+            names = {m.name: m for m in tar.getmembers()}
+            for name in sorted(n for n in names if n.endswith(".json")):
+                j = json.loads(tar.extractfile(names[name]).read())
+                g = source
+                if source == "mixed_armor":
+                    g = "mixed_seen" if j["image"]["sequence"] in SEEN_SEQUENCES else "mixed_new"
+                lines = []
+                for o in j["objects"]:
+                    if o.get("role") == "negative":            # confirmed not a plate
+                        continue
+                    if o.get("corners"):
+                        q = np.float32(o["corners"])
+                    else:
+                        x, y, w, h = o["bbox"]
+                        q = np.float32([[x, y], [x, y + h], [x + w, y + h], [x + w, y]])
+                    c, k = color_id.get(o.get("color"), -1), type_id.get(o.get("sticker"), -1)
+                    if c < 0 or o.get("role") == "ignore" or not o.get("corners"):
+                        k = -1
+                    lines.append(f"{c} {k} " + " ".join(f"{v:.2f}" for v in q.ravel()))
+                out, stem = REAL / g, Path(name).stem
+                (out / "images").mkdir(parents=True, exist_ok=True)
+                (out / "labels").mkdir(parents=True, exist_ok=True)
+                (out / "images" / f"{stem}.jpg").write_bytes(tar.extractfile(names[name[:-5] + ".jpg"]).read())
+                (out / "labels" / f"{stem}.txt").write_text("\n".join(lines))
+                n = count.setdefault(g, dict(images=0, sentry=0, one=0, three=0, ignored=0))
+                n["images"] += 1
+                for line in lines:
+                    n[{"0": "sentry", "1": "one", "2": "three"}.get(line.split()[1], "ignored")] += 1
+    for g, n in count.items():
+        print(g, n)
 
 
 def load_version(version):
@@ -145,7 +194,7 @@ def summarise(dets, plates, th):
                 corner_err_median=float(np.median(np.concatenate([p["corner_err"] for p in found]))) if found else None,
                 by_size={f"{a}-{b}": r([p for p in plates if a <= p["width"] < b]) for a, b in SIZES},
                 by_color={n: r([p for p in plates if p["color"] == c]) for c, n in enumerate(("blue", "red", "unlit"))},
-                by_type={n: r([p for p in plates if p["type"] == c]) for c, n in ((1, "1"), (2, "3"))})
+                by_type={n: r([p for p in plates if p["type"] == c]) for c, n in ((0, "sentry"), (1, "1"), (2, "3"))})
 
 
 def score(version, run, split, names, thresholds):
@@ -243,11 +292,11 @@ def class_sheet(src, out):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("action", choices=["convert", "score", "sheet", "classes"])
+    p.add_argument("action", choices=["convert", "convert_rmcv", "score", "sheet", "classes"])
     p.add_argument("src", nargs="?")
     p.add_argument("--version", choices=["regular", "simple"], default="regular")
     p.add_argument("--run", help="folder under runs/ holding the checkpoints (default: the version name)")
-    p.add_argument("--split", choices=["dev", "heldout"], default="dev")
+    p.add_argument("--split", choices=list(SPLITS), default="dev")
     p.add_argument("--models", nargs="+", default=["model1", "model2"])
     p.add_argument("--model", default="model2")
     p.add_argument("--out")
@@ -257,6 +306,8 @@ def main():
     a.run = a.run or a.version
     if a.action == "convert":
         convert(a.src)
+    elif a.action == "convert_rmcv":
+        convert_rmcv()
     elif a.action == "score":
         score(a.version, a.run, a.split, a.models, a.thresh)
     elif a.action == "classes":
