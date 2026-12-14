@@ -12,6 +12,8 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | Try a model on your own images, videos or webcam | `detect.py`, or drop files on `detect.bat` |
 | Training script | `tools/train_trial.py` |
 | Scoring on real footage, with the test rules at the top | `tools/eval_real.py` |
+| Colour, yaw and gap comparison | `tools/compare_yaw_color.py` |
+| One-bar boxes and the score | `tools/count_one_bar.py` |
 | Leave-one-out runs | `tools/ablation.py` |
 | **Leave-one-out results** (updates itself while running) | `results/ablation.md` |
 | Picture page of the data and results | open `figures/results/index.html`; rebuild with `python tools/results_page/build.py` |
@@ -30,7 +32,7 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | 3, scored on the blind footage | `data/synth3/train` | `runs/v3` | + legible, lookalikes |
 | 4, **current** | `data/synth4/train` | `runs/v4` | size and legible replaced by taper; nothing else |
 | 5, rejected | `data/synth5/train` | `runs/v5` | - body; + mount, dark, overexposed, cover, worn |
-| 6, candidate | `data/synth6/train` | `runs/v6` | version 5 with whole robots instead of single plates and pairs, + balls, 50% low exposure, 20% unlit |
+| 6, rejected | `data/synth6/train` | `runs/v6` | version 5 with whole robots instead of single plates and pairs, + balls, 50% low exposure, 20% unlit |
 
 Each has 20,000 images. Both models train for 10 epochs, and the epoch with the lowest
 loss on synthetic validation images is kept.
@@ -105,6 +107,26 @@ more than 0.010. Reported next to it: red plates' colour, finds by yaw, and boxe
 This is the fourth version judged on the same development footage, so its score there is
 increasingly optimistic. Only new Northstar footage can confirm it.
 
+Result: 0.728 against 0.746, so **version 4 stays**. Version 6 is better on mixed_seen with
+both models and worse on TAber with both models.
+
+| | Version 4: model 1, model 2 | Version 5 | Version 6 |
+|---|---|---|---|
+| Red plates given the right colour | 79%, 93% | 90%, 98% | **93%, 99%** |
+| Synthetic plates at 65 to 75 degrees (one bar) found | 28%, 30% | 92%, 90% | 80%, 80% |
+| Boxes across the gap between two plates | 50, 62 | 77, 121 | 42, 89 |
+| Unlit plates found, of 325 | 207, 140 | 157, 100 | 202, 154 |
+| Plates 12 to 30 px wide found, of 942 | 701, 682 | 642, 631 | 684, 715 |
+| False alarms | 339, 537 | 612, 797 | 354, 839 |
+| of which boxes around a single bar | 1, 4 | 14, 67 | 89, 212 |
+
+Everything but the yaw row is on the development footage. Checked after scoring, so not part
+of the rule (`tools/count_one_bar.py`): many version 6 false alarms are boxes around a single
+bar. In 60 random ones, roughly 35 looked like real plates seen from the side, which the
+footage mostly leaves unlabelled (one person's quick look). Without any of them version 6
+would score 0.742, still not above version 4, so missing labels do not explain the result.
+Model 2 also overfits: its validation loss was lowest at epoch 5 of 0 to 9 (that epoch is used).
+
 ## Real footage
 
 Only plate types 1, 3 and our sentry icon are tested. Other plates are ignored: missing one
@@ -139,6 +161,7 @@ Average precision (AP): 0 to 1, higher is better, needs no confidence cutoff.
 | 3 | 0.700 | 0.534 | 0.788 | 0.665 | 0.672 |
 | 4 | 0.764 | 0.674 | 0.815 | 0.730 | **0.746** |
 | 5 | 0.659 | 0.555 | 0.767 | 0.660 | 0.660 |
+| 6 | 0.735 | 0.591 | 0.841 | 0.747 | 0.728 |
 
 **Final footage, version 1 against version 3, scored after the choice**
 
@@ -168,6 +191,8 @@ model 2 42%), and red plates in `qdu_gimbal_0507`, where model 1 gets the colour
 | `85853d2` | Version 4 chosen on development footage |
 | `1cd7405` | Version 5 generator and its rule, before it was scored |
 | 2026-12-14 | Version 5 scored on development footage and rejected |
+| `2cf4c36` | Version 6 generator and its rule, before it was scored |
+| 2026-12-14 | Version 6 scored on development footage and rejected |
 
 The first baseline scorings, earlier that day, came before `real_eval_log.csv` existed and
 are not in it.
