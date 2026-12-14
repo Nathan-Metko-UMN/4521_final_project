@@ -95,3 +95,7 @@ time,run,model,split,threshold,plates,ap,precision,recall,f1
 2026-12-14 15:01,v6_seed1,model1_aug,dev_ours,0.5,141,0.917,0.864,0.901,0.882
 2026-12-14 15:01,v6_seed1,model1_aug,dev_mixed,0.5,1909,0.868,0.840,0.821,0.831
 2026-12-14 15:01,v6_seed1,model1_aug,dev_mixed_ours,0.5,1425,0.910,0.929,0.839,0.882
+2026-12-14 16:43,v7,model1_aug,dev,0.5,227,0.884,0.841,0.859,0.850
+2026-12-14 16:43,v7,model1_aug,dev_ours,0.5,141,0.920,0.894,0.894,0.894
+2026-12-14 16:44,v7,model1_aug,dev_mixed,0.5,1909,0.922,0.869,0.884,0.876
+2026-12-14 16:44,v7,model1_aug,dev_mixed_ours,0.5,1425,0.955,0.934,0.908,0.921
