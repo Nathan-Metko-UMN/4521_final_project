@@ -56,17 +56,19 @@ Why version 5 is being tried, and where each change comes from:
 | Change | Reason | Source |
 |---|---|---|
 | no body | flat panels only appeared behind plates; leaving them out changed nothing (+0.005) | leave-one-out run |
-| mount | plates face 15 degrees up, no roll, 4 plates 90 degrees apart; any yaw to 70 degrees | 2026 robot manual S149 (same in 2027) |
+| mount | plates face 15 degrees up, no roll, 4 plates 90 degrees apart; any yaw to 75 degrees, also when only one bar is visible | 2026 robot manual S149 (same in 2027) |
 | dark | robot cameras run at low exposure | Nathan |
 | overexposed | real red bars are often white in the middle (55% of them, 5% in training), and model 1 then calls 26% of the plates blue or grey | **development footage** |
 | cover | a mouse cursor on the plate cut model 1's finds from 83% to 34% | live test, then development footage |
 | worn | stickers get scratched and dirty | Nathan |
 
-The amounts (45% overexposed, 30% covered, 60% worn, 80% dark) are round guesses, not matched
-to any footage. Rule set before scoring: version 5 replaces version 4 only if its average AP on
+The amounts (70% low exposure, 80% of the rest overexposed, 10% covered, 60% worn) are round
+guesses, not matched to any footage. They were changed once after Nathan looked at sample
+images and before anything was trained: bright bars now need a high exposure, and less is covered.
+ Rule set before scoring: version 5 replaces version 4 only if its average AP on
 the development footage beats 0.746 by more than 0.010. Reported next to it, not part of the
-rule: how often red plates get the right colour, and finds at 50 to 70 degrees of yaw on new
-synthetic images. The development footage includes a plate carried by hand, which version 5
+rule: how often red plates get the right colour, and finds by yaw on new synthetic images,
+including those with one visible bar. The development footage includes a plate carried by hand, which version 5
 shows less often than version 4 does.
 
 ## Real footage

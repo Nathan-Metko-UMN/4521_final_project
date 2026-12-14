@@ -12,7 +12,7 @@ Options:
     --symbol-grey X      brightness of the sticker's white symbol, 0-1 (default 0.45)
     --views "y,p;y,p"    yaw,pitch pairs in degrees (default: 9 yaws x 5 pitches)
     --mounted            plates as the rules mount them on a ground robot: facing 15 degrees
-                         upwards (pitch -15), every yaw to 70 degrees in steps of 5, seen by
+                         upwards (pitch -15), every yaw to 75 degrees in steps of 5, seen by
                          a camera looking up 4 or down 2, 8 or 15 degrees. Files are named
                          y<yaw>_p-15_c<camera>.png. Use with --out data/plates/renders_mounted
                          (2026 robot manual S149, unchanged in 2027; past about 65 degrees of
@@ -75,7 +75,7 @@ COLORS = {
 YAWS = [-60, -45, -30, -15, 0, 15, 30, 45, 60]
 PITCHES = [-30, -15, 0, 15, 30]
 MOUNT_PITCH = -15                        # negative = facing up
-MOUNTED_YAWS = range(-70, 71, 5)
+MOUNTED_YAWS = range(-75, 76, 5)
 CAMERA_TILTS = [-4, 2, 8, 15]            # how far the camera looks down on the robot
 
 LENS_MM = 200.0

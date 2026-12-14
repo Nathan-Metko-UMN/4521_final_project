@@ -25,15 +25,20 @@ Version 4, not on by default (replaces size and legible when given):
                  every smaller plate to exactly 9 px, which made 1 in 6 plates tiny
 Version 5, "--features v5" (version 4 without body, plus these):
     mount        85% of plates are mounted as the robot manual says: no roll, facing 15
-                 degrees upwards, any yaw to 70 degrees equally often. A second plate
+                 degrees upwards, any yaw to 75 degrees equally often. From about 65
+                 degrees only one light bar can be seen; the sticker then always gets
+                 enough light to tell the plate from a stray light. A second plate
                  on the same robot is turned 90 degrees from the first and has the same
                  number. The other 15% keep free angles (ramps, loose plates)
-    dark         four of five images have a low camera exposure
-    overexposed  in 45% of images the lit bars are far too bright for the camera: whitish
-                 centre, large coloured glow. Equally often for red and blue, and only up
-                 to 60 degrees of yaw, where both bars can be seen
-    cover        something in front of 30% of plates: cables, parts, hands, small
-                 shapes. The same things also appear away from plates
+    dark         70% of images have a low camera exposure: dark scene, coloured bars, thin
+                 glow. The other 30% have a high exposure and a brighter scene
+    overexposed  80% of the high-exposure images have bars too bright for the camera:
+                 whitish centre, large coloured glow. Equally often for red and blue. One
+                 in seven of them is a dim room, where the bars clip but the scene stays
+                 dark
+    cover        something small in front of 10% of plates: a cable, part, hand or mark.
+                 It may hide one of the two light bars completely.
+                 The same things also appear away from plates, in 10% of images
     worn         scratches, dirt, chips, fading and glare on 60% of stickers
 
 Output:
@@ -113,12 +118,12 @@ def log_uniform(rng, lo, hi):
     return float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
 
 
-def scene_light(rng, dark=False):
+def scene_light(rng, camera=None):
     """Draw the lighting of one image: (camera exposure, plate light BGR, background light BGR).
 
     The light values multiply linear brightness. Arena backgrounds are darker than
     the lit plates, and arena light is often blue or purple."""
-    level = log_uniform(rng, 0.015, 0.2) if dark else log_uniform(rng, 0.08, 1.6)
+    level = log_uniform(rng, *{None: (0.08, 1.6), "low": (0.015, 0.2), "high": (0.25, 1.6)}[camera])
     exposure = float(np.clip(level * np.exp(rng.normal(0, 0.6)), 0.15, 1.0))     # sets the LED brightness
     kind = rng.random()
     if kind < 0.45:                                          # near neutral
@@ -128,7 +133,7 @@ def scene_light(rng, dark=False):
     else:                                                    # warm
         tint = np.array([log_uniform(rng, 0.4, 0.9), 1.0, log_uniform(rng, 1.0, 1.8)])
     tint = tint / tint.mean()
-    return exposure, level * tint, level * log_uniform(rng, 0.15, 1.5) * tint
+    return exposure, level * tint, level * log_uniform(rng, 0.4 if camera == "high" else 0.15, 1.5) * tint
 
 
 def random_led_bgr(color, rng):
@@ -277,7 +282,7 @@ def wear_sticker(rgba, led, plate, rng):
 def add_cover(canvas, centre, unit, light, rng, photo, plate=None, bars=None):
     """Draw something in front of the picture: a cable, a part, a hand-like shape or a small mark.
 
-    plate, bars: corners of the plate behind it. At least 60% of the plate and 40% of each
+    plate, bars: corners of the plate behind it. At least 75% of the plate and 65% of one
     light bar stay visible, otherwise another shape is tried."""
     photo = photo.astype(np.float32) / 255
     for _ in range(10):
@@ -311,7 +316,7 @@ def add_cover(canvas, centre, unit, light, rng, photo, plate=None, bars=None):
             cv2.fillPoly(face, [np.int32(np.round(plate))], 1)
             hidden = float((mask * face).sum() / max(face.sum(), 1))
             along = [np.linspace(a, b, 12).round().astype(int).clip(0, SIZE - 1) for a, b in ((bars[0], bars[1]), (bars[3], bars[2]))]
-            if not 0.01 < hidden < 0.4 or any(mask[p[:, 1], p[:, 0]].mean() > 0.6 for p in along):
+            if not 0.01 < hidden < 0.25 or min(mask[p[:, 1], p[:, 0]].mean() for p in along) > 0.35:
                 continue
         break
     else:
@@ -327,12 +332,13 @@ def add_cover(canvas, centre, unit, light, rng, photo, plate=None, bars=None):
     canvas[:] = canvas * (1 - mask[..., None]) + look * mask[..., None]
 
 
-def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, features=(), beside=None, overexposed=False):
+def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, features=(), beside=None, bars_look=None):
     """Paste one plate onto canvas (float BGR 0-1, edited in place). Returns its label or None.
 
     light: BGR light on the plate; None = the camera exposure alone.
     beside: label of a plate on the same robot, to put this one next to.
-    overexposed: light bars far brighter than the camera can record."""
+    bars_look: "low" = low camera exposure, coloured bars with a thin glow; "over" = bars far
+    brighter than the camera can record; None = any."""
     src = raw_dir / entry["file"]
     rgba = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
     mask_path = src.with_name(src.stem + "_led.png")
@@ -341,7 +347,10 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
     plate = np.array(entry["plate_tl_bl_br_tr"], np.float32)
     bar_len = float((np.linalg.norm(bars[1] - bars[0]) + np.linalg.norm(bars[2] - bars[3])) / 2)
     look = random_look(rng, exposure=exposure)
-    if overexposed:
+    if bars_look == "low":
+        look.update(led_gain=log_uniform(rng, 2, 8), bloom=float(rng.uniform(0.03, 0.06)), hot=float(rng.uniform(0.3, 1.5)),
+                    tail=float(rng.uniform(0, 0.04)), scatter=float(rng.uniform(0.2, 0.45)))
+    if bars_look == "over":
         look.update(led_gain=log_uniform(rng, 40, 160), bloom=float(rng.uniform(0.05, 0.14)), hot=0.0,
                     tail=float(rng.uniform(0.05, 0.2)), scatter=float(rng.uniform(0.4, 0.75)))
     if "worn" in features and rng.random() < 0.6:
@@ -350,7 +359,8 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
         look["exposure"] = light * log_uniform(rng, 0.7, 1.4)
         if "dark" in features and (entry["color"] == "off" or abs(entry["yaw"]) > 60):
             # Without two lit bars the sticker must be visible, or the label has nothing to show for it.
-            look["exposure"] = look["exposure"] * max(1.0, 0.06 / float(np.mean(look["exposure"])))
+            enough = 0.2 if bars_look == "over" else 0.06
+            look["exposure"] = look["exposure"] * max(1.0, enough / float(np.mean(look["exposure"])))
         look["led_bgr"] = random_led_bgr(entry["color"], rng)
     out = camera_look(rgba, led, entry["color"], bar_len=bar_len, **look).astype(np.float32) / 255
 
@@ -424,7 +434,7 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
     fg = premult[b0 - y0:b1 - y0, a0 - x0:a1 - x0]
     canvas[b0:b1, a0:a1] = fg[..., :3] + canvas[b0:b1, a0:a1] * (1 - fg[..., 3:])
 
-    if "cover" in features and rng.random() < 0.3:
+    if "cover" in features and rng.random() < 0.1:
         corners = move(plate, off)
         add_cover(canvas, corners.mean(0), float(np.linalg.norm(corners[1] - corners[0])), light if light is not None else exposure,
                   rng, random_background(_shared["backgrounds"], rng), corners, move(bars, off))
@@ -483,7 +493,7 @@ def _init_worker(seed, raw_dir, bg_roots, out, features=(), bg_split="all"):
                               for e in json.loads((folder / "labels.json").read_text())}
 
 
-def mounted_view(entry, beside, rng, max_yaw=70):
+def mounted_view(entry, beside, rng, max_yaw=75):
     """Swap a drawn plate for a view the robot manual allows (or keep its free angle, 15%).
 
     Returns (entry, beside). Plates of one robot have the same number and face 90 degrees apart."""
@@ -505,10 +515,18 @@ def make_image(i):
     features = _shared["features"]
     plate_light = None
     if "light" in features:
-        exposure, plate_light, bg_light = scene_light(rng, "dark" in features and rng.random() < 0.8)
+        camera = ("low" if rng.random() < 0.7 else "high") if "dark" in features else None
+        exposure, plate_light, bg_light = scene_light(rng, camera)
     else:
+        camera = None
         bg_light = exposure = float(np.exp(rng.uniform(np.log(0.15), np.log(1.0))))
-    overexposed = "overexposed" in features and rng.random() < 0.45
+    # One camera exposure sets both the scene and the bars: only a high one makes the bars clip.
+    bars_look = camera if camera == "low" else None
+    if "overexposed" in features and camera != "low" and rng.random() < 0.8:
+        bars_look = "over"
+        if rng.random() < 0.15:                              # dim room
+            bg_light = bg_light * 0.1
+            plate_light = None if plate_light is None else plate_light * 0.1
     canvas = expose(random_background(_shared["backgrounds"], rng), np.float32(bg_light))
     if "distractors" in features:
         add_distractors(canvas, rng)
@@ -527,12 +545,11 @@ def make_image(i):
             if beside or entry["color"] != "off" or rng.random() < 0.2:
                 break
         if "mount" in features:
-            # Past 60 degrees one bar is hidden. Overexposed, the other would be a lone white bar.
-            entry, beside = mounted_view(entry, beside, rng, 60 if overexposed else 70)
-        label = place_plate(canvas, entry, _shared["raw_dir"], exposure, rng, taken, plate_light, features, beside, overexposed)
+            entry, beside = mounted_view(entry, beside, rng)
+        label = place_plate(canvas, entry, _shared["raw_dir"], exposure, rng, taken, plate_light, features, beside, bars_look)
         if label:
             plates.append(label)
-    if "cover" in features and rng.random() < 0.3:           # the same shapes where there is no plate
+    if "cover" in features and rng.random() < 0.1:           # the same shapes where there is no plate
         for _ in range(int(rng.integers(1, 4))):
             spot, unit = rng.uniform(0, SIZE, 2), log_uniform(rng, 10, 120)
             if all(np.abs(spot - ((t[:2] + t[2:]) / 2)).max() > 2.2 * unit + np.ptp(t.reshape(2, 2), 0).max() / 2 for t in taken):

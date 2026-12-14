@@ -57,8 +57,10 @@ def main():
             for r in synth:
                 got = matches(net.detect([read_image(test / r["file"])])[0], [p["lightbar_tl_bl_br_tr"] for p in r["plates"]])
                 for p, d in zip(r["plates"], got):
-                    hit.setdefault(min(abs(p["yaw"]) // 10 * 10, 60), []).append(d is not None)
-            print(f"{run} model {model}  found by yaw:", "  ".join(f"{a}-{a + 9}: {np.mean(h):.0%}" for a, h in sorted(hit.items())), flush=True)
+                    a = abs(p["yaw"])
+                    name = "0-20" if a <= 20 else "25-40" if a <= 40 else "45-60" if a <= 60 else "65-75 (one bar)"
+                    hit.setdefault(name, []).append(d is not None)
+            print(f"{run} model {model}  found by yaw:", "  ".join(f"{a}: {np.mean(h):.0%} of {len(h)}" for a, h in sorted(hit.items())), flush=True)
             right = {0: [], 1: []}
             for image, gt in real:
                 for g, d in zip(gt, matches(net.detect([read_image(image)])[0], gt[:, 2:].reshape(-1, 4, 2))):
