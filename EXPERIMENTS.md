@@ -27,8 +27,8 @@ All training uses synthetic images only. Real frames are used only for scoring.
 |---|---|---|---|
 | 1, original | `data/synth/train` | `runs/regular` | random exposure and bloom only |
 | 2 | `data/synth2/train` | `runs/v2_all` | + light, distractors, body, blur, size, pairs |
-| 3, **final** | `data/synth3/train` | `runs/v3` | + legible, lookalikes |
-| 4, candidate | `data/synth4/train` | `runs/v4` | size and legible replaced by taper; nothing else |
+| 3, scored on the blind footage | `data/synth3/train` | `runs/v3` | + legible, lookalikes |
+| 4, **current** | `data/synth4/train` | `runs/v4` | size and legible replaced by taper; nothing else |
 
 Each has 20,000 images. Both models train for 10 epochs, and the epoch with the lowest
 loss on synthetic validation images is kept.
@@ -44,6 +44,11 @@ training plates is 8.5 to 9.5 px wide. On the development footage, 82% of model 
 of model 2's false alarms are under 13 px wide. Rule set before scoring: version 4 replaces
 version 3 only if its average AP on the development footage beats the mean of the runs with
 every version 3 effect on by more than those runs differ among themselves.
+
+Result: 0.746 against a needed 0.677 (two runs, mean 0.667, 0.010 apart), so **version 4
+replaces version 3**. False alarms fell (model 1: 455 to 339, model 2: 696 to 537). The cost is
+the smallest plates: of 195 under 12 px wide, model 1 finds 82 instead of 124, model 2 60
+instead of 105. Version 4 has no blind score: that footage was already used for version 3.
 
 ## Real footage
 
@@ -76,7 +81,8 @@ Average precision (AP): 0 to 1, higher is better, needs no confidence cutoff.
 |---|---|---|---|---|---|
 | 1 | 0.397 | 0.248 | 0.562 | 0.358 | 0.391 |
 | 2 | 0.623 | 0.507 | 0.721 | 0.540 | 0.598 |
-| 3 | 0.700 | 0.534 | 0.788 | 0.665 | **0.672** |
+| 3 | 0.700 | 0.534 | 0.788 | 0.665 | 0.672 |
+| 4 | 0.764 | 0.674 | 0.815 | 0.730 | **0.746** |
 
 **Final footage, version 1 against version 3, scored after the choice**
 
@@ -102,6 +108,8 @@ model 2 42%), and red plates in `qdu_gimbal_0507`, where model 1 gets the colour
 | `42ee09d` | Version 3 chosen on development footage |
 | `71099aa` | Final scoring on blind and held-out footage |
 | after that | Leave-one-out runs, development footage only |
+| `6ecaebb` | Version 4 generator and its rule, before it was scored |
+| 2026-12-14 | Version 4 chosen on development footage |
 
 The first baseline scorings, earlier that day, came before `real_eval_log.csv` existed and
 are not in it.

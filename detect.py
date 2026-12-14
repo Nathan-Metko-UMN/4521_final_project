@@ -12,7 +12,7 @@ On Windows you can also drop a file or folder on detect.bat, or double-click it 
 
 Options:
     --model 2          use model 2 (default 1, the more accurate one)
-    --run v3           which trained version, a folder under runs/
+    --run v4           which trained version, a folder under runs/
     --conf 0.5         lowest confidence to draw; higher = fewer false alarms
     --save             also record the webcam
     --no-show          no window, only save (fastest)
@@ -62,7 +62,7 @@ ROI_BGR, MIN_ROI = (90, 220, 90), 16                          # outline colour; 
 class Detector:
     """Loads one trained model. detect(frames) takes BGR images of any size."""
 
-    def __init__(self, model=1, run="v3"):
+    def __init__(self, model=1, run="v4"):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.half = self.device.type == "cuda"
         ckpt = ROOT / "runs" / run / f"model{model}_best.pt"
@@ -470,7 +470,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("source", nargs="+", help="image, video, folder, 'webcam', 'obs', 'cameras' or a camera number")
     p.add_argument("--model", type=int, choices=[1, 2], default=1)
-    p.add_argument("--run", default="v3")
+    p.add_argument("--run", default="v4")
     p.add_argument("--conf", type=float, default=0.5)
     p.add_argument("--save", action="store_true")
     p.add_argument("--no-show", action="store_true")
