@@ -37,7 +37,7 @@ NAMES = {"type": ["sentry", "1", "3"], "color": ["blue", "red", "unlit"]}
 def jobs():
     """(run, model, footage) for every finished run and the footage it was scored on."""
     out = []
-    for run, _, data in VERSIONS + [(f"ablation/{r}", "", "") for r, _ in ABLATION] + [("v6_seed1", "", "")]:
+    for run, _, data in VERSIONS + [(f"ablation/{r}", "", "") for r, _ in ABLATION] + [(r, "", "") for r in ("v6_seed1", "v7", "v7_seed1")]:
         for m in MODELS:
             if (ROOT / "runs" / run / f"{m}_results.json").exists():           # written when training is finished
                 out += [(run, m, s) for s in ("dev", "dev_mixed")]
@@ -137,7 +137,8 @@ def count():
 def table(counts):
     """results/real_scores.md: every run on the images that only show our plates."""
     rows = []
-    names = [(r, f"images version {n.split(',')[0]}") for r, n, _ in VERSIONS] + [("v6_seed1", "images version 6, second seed")]
+    names = [(r, f"images version {n.split(',')[0]}") for r, n, _ in VERSIONS] + [("v6_seed1", "images version 6, second seed"),
+        ("v7", "version 7: tilt, very dark images, 40 epochs"), ("v7_seed1", "version 7, second seed")]
     names += [(f"ablation/{r}", f"version 3, {n}") for r, n in ABLATION] + [(r, n.replace("\n", " ")) for r, n in YOLO]
     for run, name in names:
         for m in (*MODELS, "yolo"):
@@ -237,6 +238,39 @@ def curves(plt, name, title, note, panels, cols, part="total", ylim=(0.17, 26), 
     save(plt, fig, name)
 
 
+def version7(plt, counts):
+    """Training graph and mix-ups of every finished version 7 run (40 epochs, so not in the 10-epoch graphs)."""
+    runs = [(r, n) for r, n in (("v7", "first run"), ("v7_seed1", "second run")) if (ROOT / "runs" / r / "model1_aug_results.json").exists()]
+    if not runs:
+        return
+    fig, axes = plt.subplots(1, len(runs), figsize=(4.6 * len(runs) + 4, 5.4), sharey=True, squeeze=False)
+    for ax, (run, name) in zip(axes[0], runs):
+        train, val = history(run, "model1_aug")
+        kept = int(np.argmin(val))
+        curve(ax, train, val, kept, (1, 2, 5, 10))
+        ax.set_xticks([1, 10, 20, 30, 40])
+        ax.set_xlim(0.4, len(train) + 3.6)
+        ax.set_ylim(1, 16)
+        ax.set_title(f"Version 7, {name}", loc="left")
+        for y in (train, val):
+            ax.annotate(f"{y[-1]:.2f}", (len(y), y[-1]), (9, 0), textcoords="offset points", va="center", color=INK)
+        ax.annotate(f"epoch {kept + 1} kept", (kept + 1, val[kept]), (0, -19), textcoords="offset points", ha="center", color=INK)
+        ax.set_xlabel("epoch")
+    axes[0, 0].set_ylabel("loss (log scale, lower is better)")
+    header(fig, "Training, version 7", "Training loss is higher because only the training images get random colour, scale and tilt changes.\n"
+           "Memorising would show as the orange line turning back up.")
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(0.005, 1 - 0.88 / 5.4), ncol=3, frameon=False)
+    fig.tight_layout(rect=(0, 0, 1, 1 - 1.2 / 5.4))
+    save(plt, fig, "training_v7.png")
+
+    dev = ["dev", "dev_mixed"]
+    shown = [("v6", "current model")] + [(r, f"version 7, {n}") for r, n in runs if f"{r}|model1_aug|dev_mixed" in counts]
+    matrices(plt, counts, "confusion_v7.png", "Real footage, current model against version 7",
+             "Rows: the real plate. Columns: what the model said. Percentages: share of the row.\n"
+             "Images with only our plates, confidence above 0.5.\nLast row: boxes where there is no plate.",
+             [(f"{word}, {n}", r, "model1_aug", dev, kind) for kind, word in (("type", "Plate type"), ("color", "Colour")) for r, n in shown], len(shown))
+
+
 def yolo_curves(plt):
     import csv
     runs = [(r, n) for r, n in YOLO if (ROOT / "runs" / r / "compare.json").exists()]
@@ -332,6 +366,7 @@ def draw():
                [(f"{MODELS[m]}, {r}", r, m, None) for r in large for m in ("model1", "model1_large", "model1_aug")
                 if (ROOT / "runs" / r / f"{m}_results.json").exists()], 3, w=3.6)
     yolo_curves(plt)
+    version7(plt, counts)
 
     dev = ["dev", "dev_mixed"]
     read = "Rows: the real plate. Columns: what the model said. Dark diagonal = right. "
