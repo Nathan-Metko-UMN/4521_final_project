@@ -275,6 +275,23 @@ versions pass, the higher is used, or version 4 if they are within 0.047. Develo
 each trained once. With Model 1 Large this makes four tries against the same limit, which raises
 the odds that one passes by luck.
 
+Result: **accepted with version 6 images** (0.873). With version 4 images it does not pass.
+
+| Images | Model | Synthetic val | dev | dev_mixed | Real average |
+|---|---|---|---|---|---|
+| version 4 | model 1 (current) | 0.978 | 0.764 | 0.815 | 0.790 |
+| version 4 | Model 1 Aug | 0.972 | 0.777 | 0.832 | 0.804 |
+| version 6 | model 1 | 0.954 | 0.735 | 0.841 | 0.788 |
+| version 6 | Model 1 Large | 0.963 | 0.794 | 0.861 | 0.827 |
+| version 6 | **Model 1 Aug** | 0.945 | 0.867 | 0.878 | **0.873** |
+| version 4 | YOLO26s, pretrained | 0.989 | 0.871 | 0.899 | 0.885 |
+
+Synthetic validation got slightly worse while real footage got better: the synthetic score does not
+tell which model is best on real footage.
+
+Check, written before it ran: the same training once more with seed 1 (`runs/v6_seed1`). The
+result counts as confirmed if that run is also above 0.837. Only then does `detect.py` change.
+
 ## Timeline (2026-12-13)
 
 | Commit | What |

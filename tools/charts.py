@@ -288,8 +288,10 @@ def draw():
                "Version 1 images. Compare with version 1 in the first graph.\n", [(MODELS[m], "simple", m, None) for m in two], 2, w=4.2)
     large = [r for r in ("v4", "v6") if (ROOT / "runs" / r / "model1_large_results.json").exists()]
     if large:
-        curves(plt, "training_large.png", "Training, Model 1 against Model 1 Large",
-               log + "", [(f"{MODELS[m]}, {r}", r, m, None) for r in large for m in ("model1", "model1_large")], 2 * len(large), w=3.2)
+        curves(plt, "training_large.png", "Training, Model 1 against its two variants",
+               log + "Large: a bigger network. Aug: random colour and scale changes, which make training images harder but not the validation images.",
+               [(f"{MODELS[m]}, {r}", r, m, None) for r in large for m in ("model1", "model1_large", "model1_aug")
+                if (ROOT / "runs" / r / f"{m}_results.json").exists()], 3, w=3.6)
     yolo_curves(plt)
 
     dev = ["dev", "dev_mixed"]
