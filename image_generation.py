@@ -55,6 +55,10 @@ Version 6, "--features v6" (version 5 with mount and pairs replaced by robot, pl
                  Meant for a separate set that is added to version 6 ("--features v6 faint").
                  No unlit robots (nothing of them could be seen), and plates turned more than
                  60 degrees get no label, because one thin bar alone does not show a plate
+    black        with faint: darker still. The background is practically black, the sticker is
+                 only just above black, and nothing but lights stands out
+    shutter      no motion blur on images with a low exposure: the shutter is open too
+                 briefly for anything to move. The lens can still be a little out of focus
 
 Output:
     <out>/images/000000.jpg ...
@@ -85,7 +89,7 @@ MIN_LEGIBLE_PX = 9
 
 
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
-EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint"]
+EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter"]
 VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mount", "dark", "overexposed", "cover", "worn"]
 VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
 CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
@@ -636,16 +640,18 @@ def motion_blur(img, length, angle):
     return cv2.filter2D(img, -1, k / k.sum(), borderType=cv2.BORDER_REPLICATE)
 
 
-def camera_noise(img, rng, features=()):
-    """Whole-frame lens blur and sensor noise. img: float BGR 0-1."""
+def camera_noise(img, rng, features=(), still=False):
+    """Whole-frame lens blur and sensor noise. img: float BGR 0-1. still: no motion blur."""
     sigma = float(rng.uniform(0, 1.0))
     if "blur" in features:
         sigma *= 1.5
         if rng.random() < 0.35:
-            img = np.clip(motion_blur(img ** 2.2, log_uniform(rng, 2, 14), rng.uniform(0, 180)), 0, 1) ** (1 / 2.2)
+            length, angle = log_uniform(rng, 2, 14), rng.uniform(0, 180)
+            if not still:
+                img = np.clip(motion_blur(img ** 2.2, length, angle), 0, 1) ** (1 / 2.2)
     if sigma > 0.25:
         img = cv2.GaussianBlur(img, (0, 0), sigma)
-    noise = float(rng.uniform(0, 0.02))
+    noise = float(rng.uniform(0, 0.006 if "black" in features else 0.02))
     return np.clip(img + rng.normal(0, noise, img.shape).astype(np.float32), 0, 1)
 
 
@@ -718,8 +724,9 @@ def make_image(i):
     _shared["no_glow"] = "faint" in features
     if "faint" in features:
         bars_look, bg_light, plate_light = "faint", bg_light / np.mean(bg_light), plate_light / np.mean(plate_light)
-        level = log_uniform(rng, 0.004, 0.04)
-        plate_light, bg_light = plate_light * level, bg_light * level * log_uniform(rng, 0.2, 2.0)
+        black = "black" in features
+        level = log_uniform(rng, *((0.0015, 0.005) if black else (0.004, 0.04)))
+        plate_light, bg_light = plate_light * level, bg_light * level * log_uniform(rng, *((0.02, 0.5) if black else (0.2, 2.0)))
     canvas = expose(random_background(_shared["backgrounds"], rng), np.float32(bg_light))
     if "distractors" in features:
         add_distractors(canvas, rng)
@@ -757,7 +764,8 @@ def make_image(i):
             if all(np.abs(spot - ((t[:2] + t[2:]) / 2)).max() > 2.2 * unit + np.ptp(t.reshape(2, 2), 0).max() / 2 for t in taken):
                 add_cover(canvas, spot, unit, plate_light if plate_light is not None else exposure, rng,
                           random_background(_shared["backgrounds"], rng))
-    img = (camera_noise(canvas, rng, features) * 255).round().astype(np.uint8)
+    still = "shutter" in features and (camera == "low" or "faint" in features)
+    img = (camera_noise(canvas, rng, features, still) * 255).round().astype(np.uint8)
     name = f"{i:06d}"
     cv2.imwrite(str(out / "images" / f"{name}.jpg"), img,
                 [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(70, 96))])
@@ -806,7 +814,7 @@ def main():
     if "v5" in args.features:
         args.features = VERSION_5
     if "v6" in args.features:
-        args.features = VERSION_6 + (["faint"] if "faint" in args.features else [])
+        args.features = VERSION_6 + [f for f in ("faint", "black", "shutter") if f in args.features]
     if args.relabel:
         relabel(args.out)
         print("relabelled", args.out)
