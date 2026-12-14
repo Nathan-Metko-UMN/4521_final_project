@@ -185,8 +185,9 @@ def curves(plt, name, title, note, panels, cols, part="total", ylim=(0.17, 26), 
         curve(ax, train, val, int(np.argmin(history(run, model)[1])), ticks)
         ax.set_ylim(*ylim)
         ax.set_title(head, loc="left")
-        ax.annotate(f"{val[-1]:.2g}", (10, val[-1]), (0, 7), textcoords="offset points", ha="right", fontsize=9, color=INK)
-        ax.annotate(f"{train[-1]:.2g}", (10, train[-1]), (0, -13), textcoords="offset points", ha="right", fontsize=9, color=INK)
+        low, high = sorted((val[-1], train[-1]))                   # the higher line gets its number above, the lower below
+        ax.annotate(f"{high:.2g}", (10, high), (0, 7), textcoords="offset points", ha="right", fontsize=9, color=INK)
+        ax.annotate(f"{low:.2g}", (10, low), (0, -15), textcoords="offset points", ha="right", fontsize=9, color=INK)
     for ax in axes.flat[len(panels):]:
         ax.axis("off")
     for ax in axes[-1]:
