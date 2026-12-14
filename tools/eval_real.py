@@ -31,6 +31,9 @@ Rules, so the generator is not fitted to the test frames:
     sequences that share no frame with footage seen before; "mixed_seen", the ones
     that do, belongs to the development set. Each qdu group is one recording, so its
     frames are alike, and its labels were made by a model, not by hand.
+Choosing between generators: the one with the higher average precision, averaged over
+the dev and dev_mixed splits and over both models, is final. Then heldout and blind
+are scored once.
 Every scoring run is added to real_eval_log.csv, so the number of looks is on record.
 """
 import argparse

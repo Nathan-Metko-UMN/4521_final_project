@@ -16,6 +16,9 @@ On top of that, --features adds effects seen in real robot-camera footage
     blur         motion blur and stronger defocus
     size         mostly small plates, as on a robot camera; fewer very close ones
     pairs        two plates of one robot: same colour and size, side by side
+    legible      no plate narrower than MIN_LEGIBLE_PX as seen in the image;
+                 below that only two specks are left and the label is misleading
+    lookalikes   unlabelled bright text, clusters of small lights, rows of bars
 
 Output:
     <out>/images/000000.jpg ...
@@ -42,9 +45,10 @@ TYPES = ["sentry", "1", "3"]          # label ids, same order as src/model/share
 COLORS = ["blue", "red", "off"]        # "off" is the unlit plate ("grey" in the models)
 EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
 MIN_PLATE_PX, MAX_PLATE_PX = 9, 300      # distance between the two light bars
+MIN_LEGIBLE_PX = 9
 
 
-FEATURES = ["light", "distractors", "body", "blur", "size", "pairs"]
+FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]
 
 
 def list_backgrounds(*roots):
@@ -151,6 +155,38 @@ def add_distractors(canvas, rng):
         add_light(canvas, mask, hue, log_uniform(rng, 1.0, 15.0), max(0.6, 0.35 * min(w, h)))
 
 
+def add_lookalikes(canvas, rng):
+    """Bright things that a careless model takes for a plate. They get no label."""
+    for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.45, 0.3, 0.15, 0.1]))):
+        kind = rng.choice(["text", "cluster", "row"], p=[0.4, 0.4, 0.2])
+        x, y = rng.uniform(0, SIZE, 2)
+        hue = [(1.0, 1.0, 1.0), (0.07, 0.1, 1.0), (1.0, 0.5, 0.12), (0.2, 0.6, 1.0)][int(rng.choice(4, p=[0.4, 0.25, 0.25, 0.1]))]
+        mask = np.zeros((SIZE, SIZE), np.float32)
+        if kind == "text":                                   # signs, screens, scoreboards
+            chars = list("ABCDEFGHIJKLMNOPRSTUVWXYZabcdehkmnorstuz0123456789:")
+            text = "".join(rng.choice(chars, int(rng.integers(3, 11))))
+            size = log_uniform(rng, 0.25, 1.6)
+            drawn = np.zeros((SIZE, SIZE), np.uint8)
+            cv2.putText(drawn, text, (int(x - 60 * size), int(y)), int(rng.choice([0, 2, 3, 4])), size, 255,
+                        max(1, int(round(size * rng.uniform(1, 3)))), cv2.LINE_AA)
+            mask = drawn.astype(np.float32) / 255
+            gain, sigma = log_uniform(rng, 0.2, 2.0), 0.8
+        elif kind == "cluster":                              # small lamps, reflections, wheel LEDs
+            spread = log_uniform(rng, 4, 30)
+            for _ in range(int(rng.integers(2, 7))):
+                cx, cy = np.array([x, y]) + rng.normal(0, 1, 2) * spread
+                cv2.circle(mask, (int(cx * 16), int(cy * 16)), int(log_uniform(rng, 0.6, 3.5) * 16), 1.0, -1, cv2.LINE_AA, 4)
+            gain, sigma = log_uniform(rng, 0.4, 8.0), 1.0
+        else:                                                # three or more bars: gauges, windows
+            h = log_uniform(rng, 5, 50)
+            w, gap = h * rng.uniform(0.1, 0.4), h * rng.uniform(0.3, 0.9)
+            for k in range(int(rng.integers(3, 7))):
+                box = cv2.boxPoints((((x + k * (w + gap)) * 16, y * 16), (max(w, 1) * 16, h * 16), 0.0))
+                cv2.fillConvexPoly(mask, box.round().astype(np.int32), 1.0, cv2.LINE_AA, 4)
+            gain, sigma = log_uniform(rng, 0.4, 6.0), max(0.6, 0.3 * w)
+        add_light(canvas, mask, hue, gain, sigma)
+
+
 def draw_body(canvas, box, light, rng, taken):
     """Draw a rough robot body (overlapping dark panels, maybe wheels) behind a plate.
 
@@ -202,6 +238,8 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
         target = log_uniform(rng, 7, 80) if rng.random() < 0.8 else log_uniform(rng, 80, MAX_PLATE_PX)
     if beside:
         target = beside["front_px"] * rng.uniform(0.85, 1.15)
+    if "legible" in features:
+        target = max(target, MIN_LEGIBLE_PX * front_gap / gap)
     scale = target / front_gap
     roll = float(rng.normal(0, 6))
     src_size = rgba.shape[0]
@@ -309,6 +347,8 @@ def make_image(i):
     canvas = expose(random_background(_shared["backgrounds"], rng), np.float32(bg_light))
     if "distractors" in features:
         add_distractors(canvas, rng)
+    if "lookalikes" in features:
+        add_lookalikes(canvas, rng)
     count = int(rng.choice([0, 1, 2, 3], p=[0.10, 0.35, 0.40, 0.15] if "pairs" in features else [0.05, 0.55, 0.28, 0.12]))
     plates, taken = [], []
     for _ in range(count):
