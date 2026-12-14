@@ -4,7 +4,9 @@ Usage (from the project root):
     python detect.py clip.mp4                 video   -> preview + detections/clip_detected.mp4
     python detect.py photo.jpg                image   -> window  + detections/photo_detected.jpg
     python detect.py my_folder                every image and video in a folder, no window
-    python detect.py webcam                   live, newest frame first (or a camera number: 0, 1, ...)
+    python detect.py webcam                   live, newest frame first; asks which camera if there are several
+    python detect.py obs                      live from the OBS Virtual Camera (any part of a camera's name works)
+    python detect.py cameras                  list the cameras and their numbers (a number works too: 0, 1, ...)
 
 On Windows you can also drop a file or folder on detect.bat, or double-click it for the webcam.
 
@@ -26,10 +28,12 @@ Keys in the window:
 Colours: blue, red, or grey for an unlit plate. Text: plate type, confidence.
 """
 import argparse
+import ctypes
 import queue
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import cv2
@@ -314,6 +318,57 @@ class App:
             print("saved", out)
 
 
+def list_cameras():
+    """Camera names in the order OpenCV numbers them. Windows only (asks DirectShow, as OpenCV does)."""
+    if sys.platform != "win32":
+        return []
+    ole, oleaut, ptr = ctypes.windll.ole32, ctypes.windll.oleaut32, ctypes.c_void_p
+
+    def guid(text):
+        return ctypes.create_string_buffer(uuid.UUID(text).bytes_le, 16)
+
+    def call(obj, index, *args):                              # call method number `index` of a COM object
+        table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ptr))).contents
+        types = [ctypes.c_ulong if isinstance(a, int) else ptr for a in args]
+        args = [a if a is None or isinstance(a, int) else ctypes.cast(a, ptr) for a in args]
+        return ctypes.WINFUNCTYPE(ctypes.c_long, ptr, *types)(table[index])(obj, *args)
+
+    names, devices, cameras = [], ptr(), ptr()
+    ole.CoInitialize(None)
+    if ole.CoCreateInstance(guid("62BE5D10-60EB-11d0-BD3B-00A0C911CE86"), None, 1,
+                            guid("29840822-5B84-11D0-BD3B-00A0C911CE86"), ctypes.byref(devices)) != 0:
+        return names
+    if call(devices, 3, guid("860BB310-5D01-11d0-BD3B-00A0C911CE86"), ctypes.pointer(cameras), 0) == 0:
+        camera = ptr()
+        while call(cameras, 3, 1, ctypes.pointer(camera), None) == 0:
+            bag = ptr()
+            if call(camera, 9, None, None, guid("55272A00-42CB-11CE-8135-00AA004BB851"), ctypes.pointer(bag)) == 0:
+                value = (ctypes.c_uint64 * 3)()               # a VARIANT; its text pointer is the second field
+                found = call(bag, 3, ctypes.c_wchar_p("FriendlyName"), value, None) == 0
+                names.append(ctypes.wstring_at(value[1]) if found and value[1] else "unnamed camera")
+                oleaut.VariantClear(value)
+                call(bag, 2)
+            call(camera, 2)
+        call(cameras, 2)
+    call(devices, 2)
+    return names
+
+
+def pick_camera(text):
+    """'webcam', a number or part of a camera name -> camera number, or None if it is not a camera."""
+    if text.isdigit():
+        return int(text)
+    names = list_cameras()
+    if text.lower() != "webcam":
+        return next((i for i, name in enumerate(names) if text.lower() in name.lower()), None)
+    if len(names) > 1:
+        print("Cameras:", *(f"  {i}  {name}" for i, name in enumerate(names)), sep="\n")
+        if sys.stdin.isatty():
+            answer = input("Which number? [0] ").strip()
+            return int(answer) if answer.isdigit() else 0
+    return 0
+
+
 def open_writer(path, fps, w, h):
     """H.264 if Windows can encode it (plays everywhere), otherwise MPEG-4."""
     if sys.platform == "win32" and w % 2 == 0 and h % 2 == 0:
@@ -328,7 +383,7 @@ def open_writer(path, fps, w, h):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("source", nargs="+", help="image, video, folder, 'webcam' or a camera number")
+    p.add_argument("source", nargs="+", help="image, video, folder, 'webcam', 'obs', 'cameras' or a camera number")
     p.add_argument("--model", type=int, choices=[1, 2], default=1)
     p.add_argument("--run", default="v3")
     p.add_argument("--conf", type=float, default=0.5)
@@ -339,9 +394,14 @@ def main():
     p.add_argument("--exposure", type=float)
     args = p.parse_args()
 
-    if len(args.source) == 1 and (args.source[0] == "webcam" or args.source[0].isdigit()):
-        App(args).webcam(0 if args.source[0] == "webcam" else int(args.source[0]))
+    if args.source == ["cameras"]:
+        print("\n".join(f"{i}  {name}" for i, name in enumerate(list_cameras())) or "no cameras found")
         return
+    if len(args.source) == 1 and not Path(args.source[0]).exists():
+        camera = pick_camera(args.source[0])
+        if camera is not None:
+            App(args).webcam(camera)
+            return
     files = []
     for s in map(Path, args.source):
         if not s.exists():
