@@ -31,6 +31,7 @@ def main():
     p.add_argument("--val", default="data/synth/val")
     p.add_argument("--run", help="folder under runs/ for the checkpoints (default: the version name)")
     p.add_argument("--batch", type=int, default=32)
+    p.add_argument("--seed", type=int, default=0, help="random seed for the starting weights and batch order")
     p.add_argument("--overfit-only", action="store_true", help="only run the one-batch bug check")
     args = p.parse_args()
 
@@ -49,7 +50,7 @@ def main():
     fps_fn = getattr(shared, "benchmark_fps", None) or shared.measure_fps
 
     for name in args.models:
-        torch.manual_seed(0)
+        torch.manual_seed(args.seed)
         model = classes[name]().to(device)
         print(f"\n=== {args.version} {name} ===", flush=True)
         if args.overfit_only:

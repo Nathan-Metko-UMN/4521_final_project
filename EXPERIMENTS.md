@@ -1,0 +1,117 @@
+# Experiments: making synthetic training work on real footage
+
+Start here to see what was done, in what order, and where everything is.
+All training uses synthetic images only. Real frames are used only for scoring.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Image generator, all effects explained at the top | `image_generation.py` |
+| Light bar glow and exposure | `tools/add_glow.py` |
+| Training script | `tools/train_trial.py` |
+| Scoring on real footage, with the test rules at the top | `tools/eval_real.py` |
+| Leave-one-out runs | `tools/ablation.py` |
+| **Leave-one-out results** (updates itself while running) | `results/ablation.md` |
+| Every real-footage scoring run, in time order | `real_eval_log.csv` |
+| Trained models, logs, detailed scores (not in git: back up) | `runs/<run name>/` |
+| Synthetic images (not in git, can be regenerated) | `data/synth*`, `data/ablation/` |
+| Real footage (not in git, do not publish) | `data/real/robot_cameras/<group>/` |
+
+## Generator versions
+
+| Version | Training images | Models in | What changed |
+|---|---|---|---|
+| 1, original | `data/synth/train` | `runs/regular` | random exposure and bloom only |
+| 2 | `data/synth2/train` | `runs/v2_all` | + light, distractors, body, blur, size, pairs |
+| 3, **final** | `data/synth3/train` | `runs/v3` | + legible, lookalikes |
+
+Each has 20,000 images. Both models train for 10 epochs, and the epoch with the lowest
+loss on synthetic validation images is kept.
+
+Why version 3 exists: version 2 found many more plates but raised more false alarms.
+On the development footage, 88% of model 1's were under 12 px wide, mostly pairs of small
+lights or bright text. Version 2 had also labelled plates down to 3 px wide, where nothing is
+readable.
+
+## Real footage
+
+Only plate types 1, 3 and our sentry icon are tested. Other plates are ignored: missing one
+is not a miss, and detecting one is not a false alarm.
+
+| Split | Groups | Tested plates | Used for |
+|---|---|---|---|
+| `dev` | TAber, 3 recordings | 227 | choosing between versions |
+| `dev_mixed` | `mixed_seen` | 1,909 | choosing between versions |
+| `heldout` | GKD, 2 groups | 231 | final score; **not clean**, seen before the effects were designed |
+| `blind` | `mixed_new`, 3 QDU recordings | 6,523 | final score; scored once, now used up |
+
+- `mixed_*` and QDU come from [rmcv/armor](https://huggingface.co/datasets/rmcv/armor),
+  downloaded after version 2 was frozen. Sequences sharing frames with footage seen before
+  went to `mixed_seen`.
+- Before the blind scoring, only small plate crops of the blind groups were viewed, to
+  check the labels and the sentry icon.
+- GKD and TAber have an older, upside-down sentry icon, so sentry is ignored there.
+- Each QDU recording is one session, and its labels were made by a model, not by hand.
+- The source of the mixed images is unknown. Use them for testing only.
+
+## Results
+
+Average precision (AP): 0 to 1, higher is better, needs no confidence cutoff.
+
+**Development footage, used to choose the version**
+
+| Version | TAber, model 1 | TAber, model 2 | mixed_seen, model 1 | mixed_seen, model 2 | Average |
+|---|---|---|---|---|---|
+| 1 | 0.397 | 0.248 | 0.562 | 0.358 | 0.391 |
+| 2 | 0.623 | 0.507 | 0.721 | 0.540 | 0.598 |
+| 3 | 0.700 | 0.534 | 0.788 | 0.665 | **0.672** |
+
+**Final footage, version 1 against version 3, scored after the choice**
+
+| Footage | Model 1 | Model 2 |
+|---|---|---|
+| `mixed_new` (blind, the headline result) | 0.682 → **0.849** | 0.505 → **0.730** |
+| `qdu_damo` (blind) | 0.999 → 0.993 | 0.979 → 0.984 |
+| `qdu_gimbal_0507` (blind) | 0.990 → 0.999 | 0.576 → 0.982 |
+| `qdu_gimbal_0509` (blind) | 0.972 → 0.997 | 0.604 → 0.871 |
+| GKD (held out, not clean) | 0.238 → **0.682** | 0.139 → **0.509** |
+
+Known weak spots of version 3: unlit plates (model 1 finds 47% in the blind footage,
+model 2 42%), and red plates in `qdu_gimbal_0507`, where model 1 gets the colour right only
+49% of the time.
+
+## Timeline (2026-12-13)
+
+| Commit | What |
+|---|---|
+| `5dab48b` | Version 2 generator frozen, before any model trained on it was scored |
+| `e5a7f2c` | rmcv/armor added; blind groups set aside |
+| `0225d20` | Version 3 generator and the rule for choosing a version, before it was scored |
+| `42ee09d` | Version 3 chosen on development footage |
+| `71099aa` | Final scoring on blind and held-out footage |
+| after that | Leave-one-out runs, development footage only |
+
+The first baseline scorings, earlier that day, came before `real_eval_log.csv` existed and
+are not in it.
+
+## Rules from here on
+
+1. Leave-one-out results explain version 3. They do not change it.
+2. If the generator changes after all, the blind footage cannot judge the new version
+   fairly. Our own Northstar frames are the remaining clean test.
+
+## Run it again
+
+```powershell
+$py = ".\.venv\Scripts\python.exe"
+# version 3 images (same seeds = same images)
+& $py image_generation.py --out data/synth3/train --n 20000 --seed 11 --workers 20 --bg-split train
+& $py image_generation.py --out data/synth3/val   --n 1000  --seed 10 --workers 20 --bg-split val
+# train, then score
+& $py tools\train_trial.py --version regular --run v3 --train data/synth3/train --val data/synth3/val
+& $py tools\eval_real.py score --run v3 --split dev
+# version 1 images: add  --features none --bg-split all --seed 1
+# leave-one-out runs: start, or continue after an interruption
+& $py tools\ablation.py
+```
