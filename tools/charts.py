@@ -1,0 +1,325 @@
+"""Training graphs and confusion matrices for every finished run, as PNG files.
+
+Usage (from the project root):
+    .venv_yolo/Scripts/python.exe tools/charts.py count    # run the models, count the mix-ups -> runs/confusion.json
+    .venv/Scripts/python.exe tools/charts.py draw          # -> figures/charts/*.png
+
+count skips what it has already counted, so after a new run only that run is added. It needs
+.venv_yolo only for the YOLO runs. It scores nothing new: same frames, same threshold (0.5) and
+same matching as tools/eval_real.py, and it stops if a total differs from the stored score.
+
+Reading a confusion matrix: each row is a real plate, each column what the model said.
+"missed" = no box on that plate. The last row holds false alarms: boxes where there is no plate.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import numpy as np  # noqa: E402
+
+COUNTS, OUT = ROOT / "runs/confusion.json", ROOT / "figures/charts"
+VERSIONS = [("regular", "1, original", "synth"), ("v2_all", "2", "synth2"), ("v3", "3", "synth3"),
+            ("v4", "4, current", "synth4"), ("v5", "5, rejected", "synth5"), ("v6", "6, rejected", "synth6")]
+ABLATION = [("repeat_1", "all effects, repeat 1"), ("repeat_2", "all effects, repeat 2"), ("no_light", "no arena light"),
+            ("no_distractors", "no distractors"), ("no_body", "no robot body"), ("no_blur", "no blur"), ("no_size", "no size range"),
+            ("no_pairs", "no plate pairs"), ("no_legible", "no legible limit"), ("no_lookalikes", "no lookalikes")]
+YOLO = [("yolo26n_scratch_v4", "YOLO26 nano,\nfrom scratch, v4"), ("yolo26n_v4", "YOLO26 nano,\npretrained, v4"),
+        ("yolo26s_v4", "YOLO26 small,\npretrained, v4"), ("yolo26n_v6", "YOLO26 nano,\npretrained, v6")]
+MODELS = {"model1": "Model 1", "model2": "Model 2", "model1_large": "Model 1 Large"}
+NAMES = {"type": ["sentry", "1", "3"], "color": ["blue", "red", "unlit"]}
+
+
+# ---- count ----------------------------------------------------------------------------------
+def jobs():
+    """(run, model, footage) for every finished run and the footage it was scored on."""
+    out = []
+    for run, _, data in VERSIONS + [(f"ablation/{r}", "", "") for r, _ in ABLATION]:
+        for m in MODELS:
+            if (ROOT / "runs" / run / f"{m}_results.json").exists():           # written when training is finished
+                out += [(run, m, s) for s in ("dev", "dev_mixed")]
+                if run in ("regular", "v3") and m != "model1_large":
+                    out += [(run, m, s) for s in ("blind", "heldout")]
+                if run in ("v4", "v6"):
+                    out.append((run, m, data))
+    for run, _ in YOLO:
+        if (ROOT / "runs" / run / "compare.json").exists():
+            out += [(run, "yolo", s) for s in ("dev", "dev_mixed", "synth6" if run.endswith("v6") else "synth4")]
+    return out
+
+
+def stored(run, model, footage):
+    """The (found, false alarms, plates) already on record, or None."""
+    for file, split in (("real_results.json", footage), ("compare.json", "synthetic val" if footage.startswith("synth") else footage)):
+        path = ROOT / "runs" / run / file
+        m = json.loads(path.read_text()).get(f"{split}/{model}/ALL/0.5") if path.exists() else None
+        if m:
+            return m["tp"], m["fp"], m["plates"]
+    return None
+
+
+def mix_ups(shared, det, gt, table):
+    """Add one frame to the tables. Same matching rules as eval_real.match_frame."""
+    boxes, dc, gc = shared.corners_to_boxes, det["corners"].cpu(), gt[:, 2:].reshape(-1, 4, 2)
+    iou = shared.box_iou(boxes(dc), boxes(gc)).numpy() if len(dc) and len(gc) else np.zeros((len(dc), len(gc)))
+    tested, used = (gt[:, 1] >= 0).tolist(), set()
+    for d in det["score"].argsort(descending=True).tolist():
+        if det["score"][d] <= 0.5:
+            break
+        said = dict(type=int(det["type"][d]), color=int(det["color"][d]))
+        cand = [(iou[d, g], g) for g in range(len(gc)) if tested[g] and g not in used and iou[d, g] >= 0.5]
+        if cand:
+            g = max(cand)[1]
+            used.add(g)
+            table["type"][int(gt[g, 1])][said["type"]] += 1
+            table["color"][int(gt[g, 0])][said["color"]] += 1
+        elif not any(not tested[g] and iou[d, g] >= 0.2 for g in range(len(gc))):
+            for k in table:
+                table[k][3][said[k]] += 1
+    for g in range(len(gc)):
+        if tested[g] and g not in used:
+            table["type"][int(gt[g, 1])][3] += 1
+            table["color"][int(gt[g, 0])][3] += 1
+
+
+def count():
+    import torch
+
+    import eval_real as E
+    shared, classes = E.load_version("regular")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    done = json.loads(COUNTS.read_text()) if COUNTS.exists() else {}
+    todo = [j for j in jobs() if "|".join(j) not in done]
+    for footage in sorted({j[2] for j in todo}):
+        nets, tables = {}, {}
+        for run, model, f in todo:
+            if f != footage:
+                continue
+            if model == "yolo":
+                from yolo_compare import Yolo
+                nets[run, model] = Yolo(run, shared)
+            else:
+                net = E.load_model(classes[model], run, model, device)
+                nets[run, model] = lambda x, net=net: net.decode(net(x.to(device)), 0.5)
+            tables[run, model] = dict(type=[[0] * 4 for _ in range(4)], color=[[0] * 4 for _ in range(4)])
+        folders = [ROOT / "data" / footage / "val"] if footage.startswith("synth") else [E.REAL / g for g in E.SPLITS[footage]]
+        print(footage, len(nets), "models", flush=True)
+        for folder in folders:
+            for images, labels in shared.make_loader(str(folder), batch_size=16):
+                for key, net in nets.items():
+                    with torch.no_grad():
+                        found = net(images)
+                    for det, gt in zip(found, labels):
+                        mix_ups(shared, det, gt, tables[key])
+        for (run, model), t in tables.items():
+            a = np.array(t["type"])
+            got, want = (int(a[:3, :3].sum()), int(a[3].sum()), int(a[:3].sum())), stored(run, model, footage)
+            print(f"  {run:24s} {model:12s} found {got[0]} false alarms {got[1]} plates {got[2]}  "
+                  + ("same as stored" if got == want else f"STORED {want}"), flush=True)
+            assert want is None or max(abs(g - w) for g, w in zip(got, want)) <= 1, "totals differ from the stored score"
+            done["|".join((run, model, footage))] = t
+        COUNTS.write_text(json.dumps(done))
+
+
+# ---- draw -----------------------------------------------------------------------------------
+INK, SOFT, GRID = "#191919", "#666666", "#e4e4e4"
+TRAIN, VAL = "#257de0", "#f47230"
+RAMP = ["#ffffff", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
+
+
+def setup():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    plt.rcParams.update({"font.family": ["Segoe UI", "DejaVu Sans"], "font.size": 10, "text.color": INK, "axes.labelcolor": SOFT,
+                         "xtick.color": SOFT, "ytick.color": SOFT, "axes.edgecolor": "#bbbbbb", "axes.spines.top": False,
+                         "axes.spines.right": False, "axes.titlesize": 11, "axes.titlecolor": INK, "savefig.facecolor": "white"})
+    return plt
+
+
+def header(fig, title, note):
+    """Title and note at a fixed distance from the top, whatever the figure's height."""
+    h = fig.get_figheight()
+    fig.text(0.012, 1 - 0.10 / h, title, fontsize=15, fontweight="bold", va="top")
+    fig.text(0.012, 1 - 0.46 / h, note, fontsize=10, color=SOFT, va="top", linespacing=1.4)
+
+
+def save(plt, fig, name):
+    OUT.mkdir(parents=True, exist_ok=True)
+    fig.savefig(OUT / name, dpi=130)
+    plt.close(fig)
+    print("wrote", (OUT / name).relative_to(ROOT))
+
+
+def history(run, model, part="total"):
+    path = ROOT / "runs" / run / f"{model}_results.json"
+    if not path.exists():
+        return None
+    h = json.loads(path.read_text())["history"]
+    return tuple([e[s][part] if s in e else e[f"{s}_{part}"] for e in h] for s in ("train", "val"))
+
+
+def curve(ax, train, val, kept, ticks=(1, 2, 5, 10)):
+    x = range(1, len(train) + 1)
+    ax.plot(x, train, color=TRAIN, lw=2, label="training images")
+    ax.plot(x, val, color=VAL, lw=2, label="validation images (synthetic, not trained on)")
+    ax.plot([kept + 1], [val[kept]], "o", ms=8, color=VAL, mec="white", mew=2, label="epoch kept")
+    ax.set_yscale("log")
+    ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
+    ax.minorticks_off()
+    ax.set_xticks([1, 4, 7, 10])
+    ax.set_xlim(0.6, len(train) + 0.4)
+    ax.grid(axis="y", color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+
+
+def curves(plt, name, title, note, panels, cols, part="total", ylim=(0.17, 26), ticks=(0.5, 1, 2, 5, 10), w=2.55, rh=2.45):
+    """panels: list of (panel title, run, model, part or None)."""
+    rows = -(-len(panels) // cols)
+    H = rows * rh + 1.75
+    fig, axes = plt.subplots(rows, cols, figsize=(cols * w + 0.5, H), sharex=True, sharey=True, squeeze=False)
+    for ax, (head, run, model, p) in zip(axes.flat, panels):
+        train, val = history(run, model, p or part)
+        curve(ax, train, val, int(np.argmin(history(run, model)[1])), ticks)
+        ax.set_ylim(*ylim)
+        ax.set_title(head, loc="left")
+        ax.annotate(f"{val[-1]:.2g}", (10, val[-1]), (0, 7), textcoords="offset points", ha="right", fontsize=9, color=INK)
+        ax.annotate(f"{train[-1]:.2g}", (10, train[-1]), (0, -13), textcoords="offset points", ha="right", fontsize=9, color=INK)
+    for ax in axes.flat[len(panels):]:
+        ax.axis("off")
+    for ax in axes[-1]:
+        ax.set_xlabel("epoch")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("loss (log scale)")
+    header(fig, title, note)
+    fig.legend(*axes.flat[0].get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(0.005, 1 - 0.88 / H), ncol=3, frameon=False)
+    fig.tight_layout(rect=(0, 0, 1, 1 - 1.2 / H))
+    save(plt, fig, name)
+
+
+def yolo_curves(plt):
+    import csv
+    runs = [(r, n) for r, n in YOLO if (ROOT / "runs" / r / "compare.json").exists()]
+    fig, axes = plt.subplots(2, len(runs), figsize=(len(runs) * 2.9 + 0.5, 6.4), sharex=True, sharey="row", squeeze=False)
+    for (run, name), (top, low) in zip(runs, axes.T):
+        rows = [{k.strip(): float(v) for k, v in r.items()} for r in csv.DictReader((ROOT / "runs" / run / "results.csv").open())]
+        x = range(1, len(rows) + 1)
+        loss = [sum(v for k, v in r.items() if k.startswith("train/")) for r in rows]
+        ap = [r["metrics/mAP50-95(P)"] for r in rows]
+        for ax, y, c, f in ((top, loss, TRAIN, "{:.1f}"), (low, ap, VAL, "{:.2f}")):
+            ax.plot(x, y, color=c, lw=2)
+            ax.annotate(f.format(y[-1]), (len(rows), y[-1]), (0, 7), textcoords="offset points", ha="right", fontsize=9, color=INK)
+            ax.grid(axis="y", color=GRID, lw=0.8)
+            ax.set_xticks([1, 4, 7, 10])
+        top.set_title(name, loc="left")
+        low.set_xlabel("epoch")
+        top.set_ylim(bottom=0)
+        low.set_ylim(0, 1.08)
+    axes[0, 0].set_ylabel("training loss")
+    axes[1, 0].set_ylabel("validation score")
+    header(fig, "YOLO26 training", "Top: YOLO's own training loss (not comparable with our models' loss). "
+           "Bottom: YOLO's corner score on synthetic validation images (mAP50-95, 1 is perfect).")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.85 / 6.4))
+    save(plt, fig, "training_yolo.png")
+
+
+def matrix(ax, table, kind, cmap):
+    t = np.array(table, float)
+    share = t / np.maximum(t.sum(1, keepdims=True), 1)
+    shown = share.copy()
+    shown[3] = 0                                                   # false alarms are counts, not a share of plates
+    ax.imshow(shown, cmap=cmap, vmin=0, vmax=1)
+    for r in range(4):
+        for c in range(4):
+            if r == 3 and c == 3:
+                continue
+            empty = t[r].sum() == 0 and r < 3
+            text = "–" if empty else f"{t[r, c]:.0f}" if r == 3 else f"{100 * share[r, c]:.0f}%\n{t[r, c]:.0f}"
+            ax.text(c, r, text, ha="center", va="center", fontsize=9, linespacing=1.15, color="white" if shown[r, c] > 0.5 else INK)
+    ax.set_xticks(range(4), NAMES[kind] + ["missed"], fontsize=9)
+    ax.set_yticks(range(4), NAMES[kind] + ["false alarm"], fontsize=9)
+    ax.set_xticks(np.arange(0.5, 3), minor=True)
+    ax.set_yticks(np.arange(0.5, 3), minor=True)
+    ax.grid(which="minor", color="white", lw=2)
+    ax.axhline(2.5, color="#999999", lw=1)
+    ax.axvline(2.5, color="#999999", lw=1)
+    ax.tick_params(which="both", length=0)
+    for s in ax.spines.values():
+        s.set_visible(False)
+
+
+def matrices(plt, counts, name, title, note, panels, cols):
+    """panels: list of (title, run, model, [footage added together], "type" or "color")."""
+    from matplotlib.colors import LinearSegmentedColormap
+    cmap = LinearSegmentedColormap.from_list("blue", RAMP)
+    rows = -(-len(panels) // cols)
+    H = rows * 2.95 + 1.5
+    fig, axes = plt.subplots(rows, cols, figsize=(cols * 2.95 + 0.4, H), squeeze=False)
+    for ax, (head, run, model, footage, kind) in zip(axes.flat, panels):
+        matrix(ax, np.sum([counts["|".join((run, model, f))][kind] for f in footage], 0), kind, cmap)
+        ax.set_title(head, loc="left")
+    for ax in axes.flat[len(panels):]:
+        ax.axis("off")
+    header(fig, title, note)
+    fig.tight_layout(rect=(0, 0, 1, 1 - 1.15 / H), w_pad=1.4, h_pad=1.6)
+    save(plt, fig, name)
+
+
+def draw():
+    plt = setup()
+    counts = json.loads(COUNTS.read_text())
+    two = ("model1", "model2")
+    log = "Each panel is one training run. A gap that opens between the lines means the model is memorising its training images.\n"
+    curves(plt, "training_versions.png", "Training, image versions 1 to 6",
+           log + "Every version has its own validation images, so compare the two lines in a panel, not the loss between versions.",
+           [(f"{MODELS[m]}, version {n.split(',')[0]}", r, m, None) for m in two for r, n, _ in VERSIONS], 6)
+    parts = [("prob", "is there a plate"), ("corner", "corner position"), ("color", "colour"), ("type", "plate type")]
+    curves(plt, "training_parts_v4.png", "What each part of the loss does, version 4 (current)",
+           "The total loss is the sum of these four. Lower is better. The kept epoch is the one with the lowest total on validation images.\n",
+           [(f"{MODELS[m]}: {n}", "v4", m, p) for m in two for p, n in parts], 4, ylim=(0.0006, 20), ticks=(0.001, 0.01, 0.1, 1, 10), w=3.2)
+    ran = [(r, n) for r, n in ABLATION if (ROOT / "runs/ablation" / r / "model2_results.json").exists()]
+    for m in two:
+        curves(plt, f"training_ablation_{m}.png", f"Training, leave-one-out runs (version 3 images), {MODELS[m]}",
+               log + "", [(n, f"ablation/{r}", m, None) for r, n in ran], 5)
+    if (ROOT / "runs/simple/model2_results.json").exists():
+        curves(plt, "training_simple.png", "Training, the simple code version",
+               "Version 1 images. Compare with version 1 in the first graph.\n", [(MODELS[m], "simple", m, None) for m in two], 2, w=4.2)
+    large = [r for r in ("v4", "v6") if (ROOT / "runs" / r / "model1_large_results.json").exists()]
+    if large:
+        curves(plt, "training_large.png", "Training, Model 1 against Model 1 Large",
+               log + "", [(f"{MODELS[m]}, {r}", r, m, None) for r in large for m in ("model1", "model1_large")], 2 * len(large), w=3.2)
+    yolo_curves(plt)
+
+    dev = ["dev", "dev_mixed"]
+    read = "Rows: the real plate. Columns: what the model said. Dark diagonal = right. "
+    foot = read + "Percentages are shares of the row.\nReal development footage, 2,136 plates, confidence above 0.5. The last row counts boxes where there is no plate."
+    for kind, word in (("type", "Plate type"), ("color", "Colour")):
+        matrices(plt, counts, f"confusion_{kind}_versions.png", f"{word} on real footage, image versions 1 to 6", foot,
+                 [(f"{MODELS[m]}, version {n.split(',')[0]}", r, m, dev, kind) for m in two for r, n, _ in VERSIONS], 6)
+        for m in two:
+            matrices(plt, counts, f"confusion_{kind}_ablation_{m}.png", f"{word} on real footage, leave-one-out runs, {MODELS[m]}", foot,
+                     [(n, f"ablation/{r}", m, dev, kind) for r, n in ran], 5)
+        ours = [(f"{MODELS[m]},\nversion {r[1]}", r, m, dev, kind) for r in ("v4", "v6") for m in MODELS if "|".join((r, m, "dev")) in counts]
+        matrices(plt, counts, f"confusion_{kind}_yolo.png", f"{word} on real footage, our models and YOLO26", foot,
+                 ours + [(n, r, "yolo", dev, kind) for r, n in YOLO if f"{r}|yolo|dev" in counts], 4)
+        matrices(plt, counts, f"confusion_{kind}_final.png", f"{word} on the final test footage, version 1 against version 3",
+                 read + "Percentages are shares of the row.\nThis footage was used once, after version 3 was chosen. "
+                 "Blind: most frames are three recordings where frames look alike.",
+                 [(f"{MODELS[m]}, version {v}\n{t}", r, m, [s], kind) for s, t in (("blind", "blind footage"), ("heldout", "held-out (GKD)"))
+                  for m in two for r, v in (("regular", 1), ("v3", 3))], 4)
+    matrices(plt, counts, "confusion_synthetic_vs_real_v4.png", "The same models on synthetic and on real images, version 4 (current)",
+             read + "Percentages are shares of the row.\nSynthetic: 1,613 plates in validation images. Real: 2,136 plates in development footage.",
+             [(f"{MODELS[m]}, {t}\n{k}", "v4", m, f, kk) for kk, k in (("type", "plate type"), ("color", "colour"))
+              for m in two for f, t in ((["synth4"], "synthetic"), (dev, "real"))], 4)
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    if sys.argv[1:] == ["count"]:
+        count()
+    elif sys.argv[1:] == ["draw"]:
+        draw()
+    else:
+        sys.exit(__doc__)

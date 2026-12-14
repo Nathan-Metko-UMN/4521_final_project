@@ -273,6 +273,12 @@ are not in it.
 2. Version 4 is judged on the development footage only. The blind footage cannot judge it
    fairly any more. Our own Northstar frames are the remaining clean test.
 
+## Training graphs and confusion matrices
+
+`tools/charts.py` draws them for every finished run into `figures/charts/` (`count`, then `draw`).
+The counts come from re-running the saved models on footage they were already scored on. All
+totals match the stored scores, so nothing new was measured or chosen with them.
+
 ## Run it again
 
 ```powershell
