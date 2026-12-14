@@ -13,6 +13,8 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | Scoring on real footage, with the test rules at the top | `tools/eval_real.py` |
 | Leave-one-out runs | `tools/ablation.py` |
 | **Leave-one-out results** (updates itself while running) | `results/ablation.md` |
+| Picture page of the data and results | open `figures/results/index.html`; rebuild with `python tools/results_page/build.py` |
+| Detections on random real frames, original above new (do not publish) | `runs/v3/real_before_after_model1.jpg`, `..._model2.jpg` |
 | Every real-footage scoring run, in time order | `real_eval_log.csv` |
 | Trained models, logs, detailed scores (not in git: back up) | `runs/<run name>/` |
 | Synthetic images (not in git, can be regenerated) | `data/synth*`, `data/ablation/` |

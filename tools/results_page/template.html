@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Armor plate training results</title>
+<meta name="claude:search" content="Illustrated results page for two small detectors of robot armor plates trained only on synthetic images. Dark page with sample image grids comparing the original and the new training data, an example of each added effect, line charts of image brightness and plate size, before and after scores on real camera footage, and a leave-one-out chart of which effect matters.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@600&family=Inter:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0e0f11;--card:#191919;--ink:#efefef;--soft:#a9a9a9;--grid:#303030;--axis:#555;--old:#e76624;--new:#338ced;--real:#00a888}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,"Segoe UI",sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:36px 20px 72px;display:grid;grid-template-columns:minmax(0,1fr);gap:64px}
+h1,h2,h3{font-family:"Saira Semi Condensed","Arial Narrow",sans-serif;font-weight:600;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,50px);max-width:24ch}h2{font-size:clamp(25px,3.2vw,33px)}h3{font-size:20px}
+p{margin:10px 0 0;max-width:70ch;color:var(--soft)}p b{color:var(--ink)}
+img{display:block;width:100%;height:auto}
+figure{margin:0}figcaption{font-size:14px;color:var(--soft);margin-top:8px}figcaption b{display:block;color:var(--ink);font-size:16px}
+section>.body{margin-top:22px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.six{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 18px}
+.card{background:var(--card);padding:20px}
+.card p{font-size:14px;margin:4px 0 14px}
+.o,.n,.r{font-weight:600}.o{color:#f58a52}.n{color:#69adf5}.r{color:#2cc9a9}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;margin:0 0 14px;color:var(--soft)}
+.key i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px;vertical-align:-1px}
+.row{display:grid;grid-template-columns:150px minmax(0,1fr) 116px;gap:14px;align-items:center;font-size:14px;padding:8px 0;font-variant-numeric:tabular-nums}
+.row small{display:block;font-size:13px;color:var(--soft)}
+.track{position:relative;height:16px}.track::before{content:"";position:absolute;inset:7px 0 auto;border-top:1px solid var(--grid)}
+.track u{position:absolute;top:6px;height:3px;background:var(--axis)}
+.track i{position:absolute;top:1px;width:13px;height:13px;margin-left:-6.5px;border-radius:50%;border:2px solid var(--card)}
+.val{text-align:right;white-space:nowrap}
+.bars{display:grid;gap:2px}.bars div{height:9px;border-radius:0 4px 4px 0}
+.sub{font-size:14px;font-weight:600;margin:16px 0 2px;padding-top:12px;border-top:1px solid var(--grid)}
+.abl{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 64px;gap:16px;align-items:center;font-size:14px;padding:9px 0;font-variant-numeric:tabular-nums}
+.abl small{display:block;font-size:13px;color:var(--soft)}
+.abl .t{position:relative;height:20px}.abl .t s{position:absolute;inset:-9px auto;background:#2b2b2b}
+.abl .t u{position:absolute;inset:-9px auto;border-left:1px solid var(--axis)}
+.abl .t b{position:absolute;top:3px;height:14px;background:var(--new)}
+.chart{position:relative}.chart svg{display:block;width:100%;height:260px}.chart text{font:13px Inter,system-ui,sans-serif;fill:var(--soft);font-variant-numeric:tabular-nums}
+.tip{position:absolute;top:6px;display:none;pointer-events:none;background:#262626;border:1px solid var(--axis);padding:7px 10px;font-size:13px;white-space:nowrap;z-index:2}
+ul{margin:0;padding-left:20px;color:var(--soft);max-width:75ch}li{margin:6px 0}li b{color:var(--ink)}
+@media(max-width:820px){.two.charts{grid-template-columns:minmax(0,1fr)}.six{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.card{padding:14px}.row{grid-template-columns:104px minmax(0,1fr) 104px;gap:9px;font-size:13px}.two{gap:10px}.abl{grid-template-columns:120px minmax(0,1fr) 52px;gap:9px;font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Better synthetic images raise real plates found from <span id="r0"></span> to <span id="r1"></span></h1>
+  <p>That is model 1 on varied robot footage set aside until the end. Both models still train on synthetic images only. Below: the first nine training images of each version, as the models see them.</p>
+  <div class="body two" style="margin-top:22px">
+    <figure><img src="grid_old.jpg" alt="Nine original training images, mostly bright everyday photos with a plate pasted on"><figcaption><b class="o">Original data</b>Random exposure and bloom on clean, mostly neutral photos</figcaption></figure>
+    <figure><img src="grid_new.jpg" alt="Nine new training images, darker and tinted, with stray lights and panels behind plates"><figcaption><b class="n">New data</b>Dark or tinted light, stray lights, robot-like panels, blur, plates in pairs</figcaption></figure>
+  </div>
+</header>
+
+<section>
+  <h2>What was added</h2>
+  <p>Each picture shows one effect on its own. Two more effects change plate size only: mostly small plates, and none too small to read.</p>
+  <div class="body six" id="fx"></div>
+</section>
+
+<section>
+  <h2>New training images with their labels</h2>
+  <p>The first 24 images of the final set. The outline joins the four light-bar corners the models learn, the yellow dot is the top-left corner, and the text is the plate type. Stray lights, text and bars have no label on purpose.</p>
+  <div class="body"><img src="samples.jpg" alt="Grid of 24 new training images with plate outlines"></div>
+</section>
+
+<section>
+  <h2>The new images are closer to real footage in brightness</h2>
+  <div class="body two charts">
+    <div class="card"><h3>Image brightness</h3><p>Share of images by average brightness, 0 black to 255 white. Real = development footage.</p><div class="key"><span><i style="background:var(--old)"></i>Original</span><span><i style="background:var(--new)"></i>New</span><span><i style="background:var(--real)"></i>Real</span></div><div class="chart" id="bright"></div></div>
+    <div class="card"><h3>Plate size</h3><p>Share of plates by width between the light bars, in pixels at 416 × 416.</p><div class="key"><span><i style="background:var(--old)"></i>Original</span><span><i style="background:var(--new)"></i>New</span><span><i style="background:var(--real)"></i>Real</span></div><div class="chart" id="size"></div></div>
+  </div>
+</section>
+
+<section>
+  <h2>Scores on real footage, before and after</h2>
+  <p>Average precision runs from 0 to 1 and combines finding plates with avoiding false alarms. Scored once, after the final version was chosen. Only plate types 1, 3 and our sentry count.</p>
+  <div class="body two charts" id="ap"></div>
+</section>
+
+<section>
+  <h2>Which plates are found</h2>
+  <p>Share of plates found in <b>mixed_new</b>, the varied blind footage. Unlit and very small plates remain the weakest.</p>
+  <div class="body two charts" id="rec"></div>
+</section>
+
+<section>
+  <h2 id="ablh"></h2>
+  <p id="ablp"></p>
+  <div class="body card"><div id="abl"></div><p id="ablc" style="margin:14px 0 0"></p></div>
+</section>
+
+<section>
+  <h2>Read these numbers with care</h2>
+  <ul class="body">
+    <li><b>mixed_new is the fairest test.</b> Its images come from many unknown sources and were added after most effects were designed.</li>
+    <li><b>The QDU recordings are easy.</b> Each is one session with similar frames, and a model made its labels.</li>
+    <li><b>GKD is not a clean test.</b> Some of its frames were looked at before the effects were designed.</li>
+    <li><b>The blind footage is used up.</b> Any later change to the data needs new footage, such as our own camera, for a fair score.</li>
+    <li><b>The scored versions were each trained once.</b> Repeats with other random seeds differ a little.</li>
+  </ul>
+</section>
+</main>
+<script>
+{
+const D=/*DATA*/;
+const $=id=>document.getElementById(id),pc=v=>Math.round(100*v)+'%',f3=v=>v.toFixed(3);
+$('r0').textContent=pc(D.head[0]);$('r1').textContent=pc(D.head[1]);
+$('fx').innerHTML=D.fx.map(f=>`<figure><img src="fx_${f[0]}.jpg" alt="${f[1]}"><figcaption><b>${f[1]}</b>${f[2]}</figcaption></figure>`).join('');
+const key='<div class="key"><span><i style="background:var(--old)"></i>Original data</span><span><i style="background:var(--new)"></i>New data</span></div>';
+$('ap').innerHTML=D.ap.map((m,k)=>`<div class="card"><h3>Model ${k+1}</h3><p>Average precision, 0 at the left edge and 1 at the right</p>${key}`+m.map(r=>{
+  const a=r.old,b=r.new;
+  return `<div class="row"><div>${r.name}<small>${r.note}</small></div><div class="track" title="${f3(a)} to ${f3(b)}"><u style="left:${100*Math.min(a,b)}%;width:${100*Math.abs(b-a)}%"></u><i style="left:${100*a}%;background:var(--old)"></i><i style="left:${100*b}%;background:var(--new)"></i></div><div class="val">${f3(a)} → <b>${f3(b)}</b></div></div>`}).join('')+'</div>').join('');
+$('rec').innerHTML=D.rec.map((m,k)=>`<div class="card"><h3>Model ${k+1}</h3><p>Full width is 100% found; plate counts in grey</p>${key}`+m.map(g=>`<div class="sub">${g.group}</div>`+g.rows.map(r=>`<div class="row"><div>${r.name}<small>${r.n} plates</small></div><div class="bars"><div style="width:${100*r.old}%;background:var(--old)"></div><div style="width:${100*r.new}%;background:var(--new)"></div></div><div class="val">${pc(r.old)} → <b>${pc(r.new)}</b></div></div>`).join('')).join('')+'</div>').join('');
+
+{const A=D.abl,lo=Math.min(-.05,...A.rows.map(r=>r.d))*1.04,hi=Math.max(.04,...A.rows.map(r=>r.d))*1.3,X=v=>100*(v-lo)/(hi-lo);
+$('ablh').textContent=A.title;$('ablp').textContent=A.intro;
+$('abl').innerHTML=A.rows.map(r=>`<div class="abl"><div>Without ${r.name}<small>${r.what}</small></div><div class="t"><s style="left:${X(-A.spread)}%;width:${X(A.spread)-X(-A.spread)}%"></s><u style="left:${X(0)}%"></u><b style="left:${X(Math.min(0,r.d))}%;width:${Math.max(.4,Math.abs(X(r.d)-X(0)))}%;border-radius:${r.d<0?'4px 0 0 4px':'0 4px 4px 0'}"></b></div><div class="val">${r.d>0?'+':r.d<0?'−':''}${Math.abs(r.d).toFixed(3)}</div></div>`).join('');
+$('ablc').textContent=A.caption;}
+
+function lines(id,cats,series,unit){
+  const host=$(id),svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),tip=document.createElement('div');
+  tip.className='tip';host.append(svg,tip);svg.setAttribute('role','img');
+  const top=Math.ceil(Math.max(...series.flatMap(s=>s.v))/10)*10,l=40,b=30,t=10;
+  let W=0,H=260,X,Y;
+  const draw=()=>{W=svg.clientWidth;if(!W)return;X=i=>l+(W-l-12)*i/(cats.length-1);Y=v=>H-b-(H-b-t)*v/top;
+    let h='';for(let v=0;v<=top;v+=10)h+=`<line x1="${l}" x2="${W-12}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--${v?'grid':'axis'})"/><text x="${l-8}" y="${Y(v)+4}" text-anchor="end">${v}%</text>`;
+    const step=Math.ceil(cats.length/(W/62));
+    cats.forEach((c,i)=>{if(i%step===0)h+=`<text x="${X(i)}" y="${H-8}" text-anchor="middle">${c.split('–')[0]}</text>`});
+    for(const s of series)h+=`<path d="${s.v.map((v,i)=>(i?'L':'M')+X(i).toFixed(1)+','+Y(v).toFixed(1)).join('')}" fill="none" stroke="var(--${s.c})" stroke-width="2" stroke-linejoin="round"/>`;
+    svg.innerHTML=h+'<line class="x" stroke="var(--axis)" visibility="hidden"/>'};
+  const sizer=new ResizeObserver(draw);sizer.observe(svg);
+  host.addEventListener('pointermove',e=>{const r=host.getBoundingClientRect(),i=Math.max(0,Math.min(cats.length-1,Math.round((e.clientX-r.left-l)/(W-l-12)*(cats.length-1)))),x=svg.querySelector('.x');
+    x.setAttribute('x1',X(i));x.setAttribute('x2',X(i));x.setAttribute('y1',t);x.setAttribute('y2',H-b);x.setAttribute('visibility','visible');
+    tip.innerHTML=`<b>${cats[i]}${unit}</b><br>`+series.map(s=>`${s.name}: ${s.v[i].toFixed(1)}%`).join('<br>');tip.style.display='block';
+    tip.style.left=Math.max(0,Math.min(W-tip.offsetWidth,X(i)+12))+'px'});
+  host.addEventListener('pointerleave',()=>{tip.style.display='none';svg.querySelector('.x')?.setAttribute('visibility','hidden')});
+}
+const three=o=>[{name:'Original',c:'old',v:o.old},{name:'New',c:'new',v:o.new},{name:'Real',c:'real',v:o.real}];
+lines('bright',D.bright.cats,three(D.bright),'');lines('size',D.size.cats,three(D.size),' px');
+}
+</script>
+</body>
+</html>
