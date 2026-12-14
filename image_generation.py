@@ -63,7 +63,10 @@ Version 6, "--features v6" (version 5 with mount and pairs replaced by robot, pl
                  behind a cover. Two neighbours look like the light bars of a plate. No label
     empty        no robots at all, only backgrounds and lights. tools/hard_negatives.py
                  picks the ones that fool a trained model
-Version 8 = v6 + lamps + shutter, see EXPERIMENTS.md
+    icons        15% of the robots carry plates without a sentry, 1 or 3 on them: an empty plate
+                 or another character. No label, so two light bars alone are not enough. Not on
+                 robots smaller than 14 px between the bars, where no icon can be read anyway
+Version 8 = v6 + lamps + shutter + icons, see EXPERIMENTS.md
 
 Output:
     <out>/images/000000.jpg ...
@@ -94,7 +97,7 @@ MIN_LEGIBLE_PX = 9
 
 
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
-EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty"]
+EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty", "icons"]
 VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mount", "dark", "overexposed", "cover", "worn"]
 VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
 CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
@@ -300,6 +303,40 @@ def draw_body(canvas, box, light, rng, taken):
             cv2.fillConvexPoly(mask, quad.round().astype(np.int32), 1.0, cv2.LINE_AA, 4)
         ramp = 1 + rng.uniform(-0.5, 0.5) * np.linspace(-1, 1, SIZE, dtype=np.float32)[:, None]
         canvas[:] = canvas * (1 - mask[..., None]) + np.clip(colour * ramp[..., None], 0, 1) * mask[..., None]
+
+
+def other_icon(rgba, led, plate, text):
+    """Remove the sticker from a plate render and write text in its place ("" = leave it empty)."""
+    size = rgba.shape[0]
+    face = np.zeros((size, size), np.uint8)
+    cv2.fillPoly(face, [plate.round().astype(np.int32)], 255)
+    where = (face > 0) & (rgba[..., 3] > 0) & (True if led is None else led == 0)
+    if not where.any():
+        return rgba
+    img = rgba[..., :3].astype(np.float32)
+    shade = img.max(2)
+    low, high = np.percentile(shade[where], [40, 97])
+    unit = float(np.linalg.norm(plate[1] - plate[0]))
+    dark = (where & (shade <= low + 0.1 * (high - low))).astype(np.float32)          # the plate's own surface
+    smooth = lambda a: cv2.GaussianBlur(a, (0, 0), max(2.0, 0.15 * unit))
+    surface = smooth(img * dark[..., None]) / np.maximum(smooth(dark), 1e-4)[..., None]
+    bright = cv2.dilate((where & (shade > low + 0.1 * (high - low))).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    img[bright & where] = surface[bright & where]
+    if text:
+        card = np.zeros((200, 200), np.uint8)
+        (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 5.5, 22)
+        cv2.putText(card, text, ((200 - w) // 2, (200 + h) // 2), cv2.FONT_HERSHEY_SIMPLEX, 5.5, 255, 22, cv2.LINE_AA)
+        tl, bl, br, tr = plate                               # a square in the middle of the plate
+        wide = 0.5 * unit / max(float(np.linalg.norm(tr - tl)), 1.0)
+        mix = lambda a, b, t: a + (b - a) * t
+        low_x, high_x = max(0.5 - wide, 0.2), min(0.5 + wide, 0.8)
+        spot = np.float32([mix(tl, tr, low_x), mix(bl, br, low_x), mix(bl, br, high_x), mix(tl, tr, high_x)])
+        ink = cv2.warpPerspective(card, cv2.getPerspectiveTransform(np.float32([[0, 0], [0, 200], [200, 200], [200, 0]]), spot), (size, size))
+        ink = (ink.astype(np.float32) / 255 * where)[..., None]
+        img = img * (1 - ink) + high * ink
+    out = rgba.copy()
+    out[..., :3] = np.clip(img, 0, 255).round().astype(np.uint8)
+    return out
 
 
 def wear_sticker(rgba, led, plate, rng):
@@ -552,6 +589,9 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
     seen = 0.0
     while not MIN_LEGIBLE_PX <= seen <= MAX_PLATE_PX * np.cos(np.radians(heading)):
         seen = float(np.exp(rng.normal(np.log(30), 0.8)))
+    icon = None                                              # None = the real sticker
+    if "icons" in features and seen >= 14 and rng.random() < 0.15:
+        icon = "" if rng.random() < 0.65 else str(rng.choice(list("245679AEFHKNPTXZ")))
     per_metre = seen / gap * RENDER_PX_PER_M
     focal = max(rng.uniform(350, 900), 0.8 * per_metre)      # pixels
 
@@ -617,6 +657,8 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
         mask = src.with_name(src.stem + "_led.png")
         led = read_led_mask(mask) if mask.exists() else None
         raw = np.float32(q["entry"]["lightbar_tl_bl_br_tr"])
+        if icon is not None:
+            rgba = other_icon(rgba, led, np.float32(q["entry"]["plate_tl_bl_br_tr"]), icon)
         if "worn" in features and rng.random() < 0.6 and abs(q["yaw"]) <= LABEL_YAW:
             rgba = wear_sticker(rgba, led, np.float32(q["entry"]["plate_tl_bl_br_tr"]), rng)
         bar_len = float((np.linalg.norm(raw[1] - raw[0]) + np.linalg.norm(raw[2] - raw[3])) / 2)
@@ -639,7 +681,9 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
                    gap_px=round(width, 1), lightbar_tl_bl_br_tr=bars.round(2).tolist(),
                    plate_tl_bl_br_tr=(q["corners"]["plate_tl_bl_br_tr"] + centre).round(2).tolist())
         inside = 0.02 * SIZE < mid.min() and mid.max() < 0.98 * SIZE
-        (labels if abs(q["yaw"]) <= (FAINT_LABEL_YAW if bars_look == "faint" else LABEL_YAW) and width >= 5 and inside else others).append(rec)
+        if icon is not None:
+            rec["type"] = "other"
+        (labels if icon is None and abs(q["yaw"]) <= (FAINT_LABEL_YAW if bars_look == "faint" else LABEL_YAW) and width >= 5 and inside else others).append(rec)
     for rec in labels:
         if "cover" in features and rng.random() < 0.1:
             face = np.array(rec["plate_tl_bl_br_tr"])
@@ -861,7 +905,7 @@ def main():
     if "v5" in args.features:
         args.features = VERSION_5
     if "v6" in args.features:
-        args.features = VERSION_6 + [f for f in ("faint", "black", "shutter", "lamps", "empty") if f in args.features]
+        args.features = VERSION_6 + [f for f in ("faint", "black", "shutter", "lamps", "empty", "icons") if f in args.features]
     if args.relabel:
         relabel(args.out)
         print("relabelled", args.out)
