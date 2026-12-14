@@ -43,8 +43,9 @@ def main():
     from model2 import Model2
     classes = {"model1": Model1, "model2": Model2}
     if args.version == "regular":
+        from model1_aug import Model1Aug
         from model1_large import Model1Large
-        classes["model1_large"] = Model1Large
+        classes.update(model1_aug=Model1Aug, model1_large=Model1Large)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out = ROOT / "runs" / (args.run or args.version)
@@ -62,7 +63,11 @@ def main():
             continue
         ckpt = str(out / f"{name}_best.pt")
         t0 = time.time()
-        history = shared.train(model, train_loader, val_loader, device, epochs=args.epochs,
+        loader = train_loader
+        if name == "model1_aug":                     # same images, with random colour and scale changes
+            from model1_aug import make_train_loader
+            loader = make_train_loader(str(ROOT / args.train), batch_size=args.batch)
+        history = shared.train(model, loader, val_loader, device, epochs=args.epochs,
                                lr=1e-3, ckpt=ckpt)
         minutes = (time.time() - t0) / 60
         model.load_state_dict(torch.load(ckpt, map_location=device))

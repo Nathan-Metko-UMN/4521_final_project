@@ -11,7 +11,7 @@ Usage (from the project root):
 On Windows you can also drop a file or folder on detect.bat, or double-click it for the webcam.
 
 Options:
-    --model 2          use model 2 (default 1, the more accurate one), or 1_large
+    --model 2          use model 2 (default 1, the more accurate one), 1_large or 1_aug
     --run v4           which trained version, a folder under runs/
     --conf 0.5         lowest confidence to draw; higher = fewer false alarms
     --save             also record the webcam
@@ -48,6 +48,7 @@ import torch
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src" / "model"))
 from model1 import Model1  # noqa: E402
+from model1_aug import Model1Aug  # noqa: E402
 from model1_large import Model1Large  # noqa: E402
 from model2 import Model2  # noqa: E402
 from shared import COLOR_NAMES, IMG_SIZE, TYPE_NAMES, letterbox  # noqa: E402
@@ -70,7 +71,7 @@ class Detector:
         if not ckpt.exists():
             found = sorted({p.parent.relative_to(ROOT / "runs").as_posix() for p in (ROOT / "runs").rglob("model*_best.pt")})
             sys.exit(f"No trained model at {ckpt}\nAvailable for --run: {', '.join(found) or 'none'}")
-        self.net = {"1": Model1, "2": Model2, "1_large": Model1Large}[str(model)]()
+        self.net = {"1": Model1, "2": Model2, "1_large": Model1Large, "1_aug": Model1Aug}[str(model)]()
         self.net.load_state_dict(torch.load(ckpt, map_location="cpu", weights_only=True))
         self.net = self.net.to(self.device).eval().to(memory_format=torch.channels_last)
         torch.backends.cudnn.benchmark = True
@@ -470,7 +471,7 @@ def main():
     sys.stdout.reconfigure(errors="replace")                  # file names the terminal cannot print must not stop us
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("source", nargs="+", help="image, video, folder, 'webcam', 'obs', 'cameras' or a camera number")
-    p.add_argument("--model", choices=["1", "2", "1_large"], default="1")
+    p.add_argument("--model", choices=["1", "2", "1_large", "1_aug"], default="1")
     p.add_argument("--run", default="v4")
     p.add_argument("--conf", type=float, default=0.5)
     p.add_argument("--save", action="store_true")

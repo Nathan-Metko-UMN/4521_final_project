@@ -247,6 +247,23 @@ of dev and dev_mixed). Three runs of model 1 that differed only in seed were up 
   Then version 4 is used, because version 6 was rejected.
 - Development footage only. Each is trained once.
 
+First result: 0.776 with version 4 images (dev 0.728, dev_mixed 0.824). Not accepted, and level with
+model 1 within chance. Size alone does not explain YOLO26s.
+
+## Model 1 Aug: random colour and scale changes (2026-12-14)
+
+Question: does this part of YOLO's training explain its better score? `src/model/model1_aug.py` is
+model 1 with the same starting weights, loss and settings, but every training image gets a new
+random hue, saturation, brightness, zoom and shift each time it is used. The ranges are YOLO26's
+defaults, not chosen by us. Two rules of our own: no labelled plate is shrunk below 9 px, and no
+plate is cut so that its middle is outside while part of it still shows without a label.
+
+Rule, written before it was trained or scored, the same as for Model 1 Large: it replaces model 1
+only **above 0.837** (model 1 has 0.790, plus the 0.047 that runs differ by chance). If both image
+versions pass, the higher is used, or version 4 if they are within 0.047. Development footage only,
+each trained once. With Model 1 Large this makes four tries against the same limit, which raises
+the odds that one passes by luck.
+
 ## Timeline (2026-12-13)
 
 | Commit | What |

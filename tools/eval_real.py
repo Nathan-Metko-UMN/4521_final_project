@@ -135,8 +135,9 @@ def load_version(version):
     from model2 import Model2
     classes = {"model1": Model1, "model2": Model2}
     if version == "regular":
+        from model1_aug import Model1Aug
         from model1_large import Model1Large
-        classes["model1_large"] = Model1Large
+        classes.update(model1_aug=Model1Aug, model1_large=Model1Large)
     return shared, classes
 
 
