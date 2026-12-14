@@ -59,6 +59,11 @@ Version 6, "--features v6" (version 5 with mount and pairs replaced by robot, pl
                  only just above black, and nothing but lights stands out
     shutter      no motion blur on images with a low exposure: the shutter is open too
                  briefly for anything to move. The lens can still be a little out of focus
+    lamps        rows of lamps at any angle and spacing on 30% of images, such as LED strips
+                 behind a cover. Two neighbours look like the light bars of a plate. No label
+    empty        no robots at all, only backgrounds and lights. tools/hard_negatives.py
+                 picks the ones that fool a trained model
+Version 8 = v6 + lamps + shutter, see EXPERIMENTS.md
 
 Output:
     <out>/images/000000.jpg ...
@@ -89,7 +94,7 @@ MIN_LEGIBLE_PX = 9
 
 
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
-EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter"]
+EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty"]
 VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mount", "dark", "overexposed", "cover", "worn"]
 VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
 CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
@@ -232,6 +237,44 @@ def add_lookalikes(canvas, rng):
                 cv2.fillConvexPoly(mask, box.round().astype(np.int32), 1.0, cv2.LINE_AA, 4)
             gain, sigma = log_uniform(rng, 0.4, 6.0), max(0.6, 0.3 * w)
         add_light(canvas, mask, hue, gain, sigma)
+
+
+def add_lamp_rows(canvas, rng):
+    """One or two rows of lamps: LED strips, ceiling lights, bulbs. They get no label."""
+    for _ in range(int(rng.choice([1, 2], p=[0.75, 0.25]))):
+        centre, angle = rng.uniform(0, SIZE, 2), np.radians(rng.normal(0, 35))
+        along, across = np.array([np.cos(angle), np.sin(angle)]), np.array([-np.sin(angle), np.cos(angle)])
+        h = log_uniform(rng, 2, 40)                          # lamp size across the row
+        w, gap = h * log_uniform(rng, 0.15, 1.0), h * log_uniform(rng, 1.0, 5.0)
+        gap = max(gap, 1.5 * w)
+        n, turn = int(rng.integers(3, 12)), np.degrees(angle) + rng.normal(0, 6)
+        # Even gaps (a strip), slightly uneven, or at random (bulbs, separate lamps). Seen at an angle,
+        # lamps further away are smaller and closer together.
+        uneven = [0.0, 0.15, 0.5][int(rng.choice(3, p=[0.35, 0.3, 0.35]))]
+        shrink = log_uniform(rng, 0.8, 1.25) if rng.random() < 0.6 else 1.0
+        sizes = np.clip(shrink ** (np.arange(n) - (n - 1) / 2), 0.4, 2.5)
+        steps = np.maximum(gap * sizes * np.exp(rng.normal(0, 1, n) * uneven), 1.5 * w * sizes)
+        places = np.cumsum(steps) - steps.sum() / 2
+        round_lamps = rng.random() < 0.4
+        mask = np.zeros((SIZE, SIZE), np.float32)
+        for k, (place, size) in enumerate(zip(places, sizes)):
+            x, y = centre + place * along + rng.normal(0, 0.3 * uneven) * h * across
+            if rng.random() < 0.08 or not (-h < x < SIZE + h and -h < y < SIZE + h):     # a broken lamp, or outside
+                continue
+            power = float(rng.uniform(0.6, 1.0))
+            if round_lamps:
+                cv2.circle(mask, (int(x * 16), int(y * 16)), max(8, int(w * size * 8)), power, -1, cv2.LINE_AA, 4)
+            else:
+                box = cv2.boxPoints(((x * 16, y * 16), (max(w * size, 1) * 16, max(h * size, 1) * 16), turn))
+                cv2.fillConvexPoly(mask, box.round().astype(np.int32), power, cv2.LINE_AA, 4)
+        if rng.random() < 0.5:                               # a cover that glows between the lamps
+            a, b = centre + (places[0] - gap * sizes[0] / 2) * along, centre + (places[-1] + gap * sizes[-1] / 2) * along
+            side = across * h * rng.uniform(0.5, 0.8)
+            tube = np.zeros_like(mask)
+            cv2.fillConvexPoly(tube, (np.array([a - side * sizes[0], b - side * sizes[-1], b + side * sizes[-1], a + side * sizes[0]]) * 16).round().astype(np.int32), 1.0, cv2.LINE_AA, 4)
+            mask = np.maximum(mask, tube * rng.uniform(0.02, 0.35))
+        hue = [(1.0, 1.0, 1.0), (1.0, 0.75, 0.5), (0.5, 0.8, 1.0), (1.0, 0.45, 0.12), (0.07, 0.1, 1.0)][int(rng.choice(5, p=[0.35, 0.2, 0.15, 0.2, 0.1]))]
+        add_light(canvas, mask, hue, log_uniform(rng, 0.4, 10.0), max(0.6, rng.uniform(0.15, 0.5) * w))
 
 
 def draw_body(canvas, box, light, rng, taken):
@@ -732,11 +775,15 @@ def make_image(i):
         add_distractors(canvas, rng)
     if "lookalikes" in features:
         add_lookalikes(canvas, rng)
+    if "lamps" in features and rng.random() < 0.3:
+        add_lamp_rows(canvas, rng)
     if "balls" in features and rng.random() < 0.4:
         add_balls(canvas, plate_light if plate_light is not None else exposure, rng)
     count = int(rng.choice([0, 1, 2, 3], p=[0.10, 0.35, 0.40, 0.15] if "pairs" in features else [0.05, 0.55, 0.28, 0.12]))
     plates, taken, unlabelled = [], [], []
-    if "robot" in features:
+    if "empty" in features:
+        count = 0
+    elif "robot" in features:
         for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.10, 0.50, 0.30, 0.10]))):
             color = str(rng.choice(COLORS, p=[0.5, 0.5, 0] if "faint" in features else [0.4, 0.4, 0.2] if "balance" in features else [0.45, 0.45, 0.1]))
             seen, side = place_robot(canvas, str(rng.choice(TYPES)), color, exposure, rng, taken, plate_light, features, bars_look)
@@ -814,7 +861,7 @@ def main():
     if "v5" in args.features:
         args.features = VERSION_5
     if "v6" in args.features:
-        args.features = VERSION_6 + [f for f in ("faint", "black", "shutter") if f in args.features]
+        args.features = VERSION_6 + [f for f in ("faint", "black", "shutter", "lamps", "empty") if f in args.features]
     if args.relabel:
         relabel(args.out)
         print("relabelled", args.out)
@@ -823,6 +870,8 @@ def main():
                        [f for f in args.features if f != "none"], args.bg_split)
     gaps = [pl["gap_px"] for r in records for pl in r["plates"]]
     print(f"{len(records)} images, {len(gaps)} plates -> {args.out}")
+    if not gaps:
+        return
     print("plate size (px between bars) min/median/max:",
           round(min(gaps), 1), round(float(np.median(gaps)), 1), round(max(gaps), 1))
 
