@@ -1,0 +1,364 @@
+"""Run the armor plate models on images, videos or a webcam and draw the detections.
+
+Usage (from the project root):
+    python detect.py clip.mp4                 video   -> preview + detections/clip_detected.mp4
+    python detect.py photo.jpg                image   -> window  + detections/photo_detected.jpg
+    python detect.py my_folder                every image and video in a folder, no window
+    python detect.py webcam                   live, newest frame first (or a camera number: 0, 1, ...)
+
+On Windows you can also drop a file or folder on detect.bat, or double-click it for the webcam.
+
+Options:
+    --model 2          use model 2 (default 1, the more accurate one)
+    --run v3           which trained version, a folder under runs/
+    --conf 0.5         lowest confidence to draw; higher = fewer false alarms
+    --save             also record the webcam
+    --no-show          no window, only save (fastest)
+    --realtime         play a video at its own speed instead of as fast as possible
+    --width 854        save videos at most this many pixels wide, for smaller files
+                       (detection still uses the full picture)
+    --exposure -7      webcam: fixed short exposure, like a robot camera (lower = darker)
+
+Keys in the window:
+    q or Esc  quit        space  pause        m  switch model
+    + / -     confidence  s      save the current picture
+
+Colours: blue, red, or grey for an unlit plate. Text: plate type, confidence.
+"""
+import argparse
+import queue
+import sys
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "src" / "model"))
+from model1 import Model1  # noqa: E402
+from model2 import Model2  # noqa: E402
+from shared import COLOR_NAMES, IMG_SIZE, TYPE_NAMES, letterbox  # noqa: E402
+
+IMAGES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+VIDEOS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".wmv"}
+DRAW_BGR = {"blue": (255, 150, 40), "red": (70, 70, 255), "grey": (200, 200, 200)}
+WINDOW = "Armor plates"
+OUT = ROOT / "detections"
+
+
+class Detector:
+    """Loads one trained model. detect(frames) takes BGR images of any size."""
+
+    def __init__(self, model=1, run="v3"):
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.half = self.device.type == "cuda"
+        ckpt = ROOT / "runs" / run / f"model{model}_best.pt"
+        if not ckpt.exists():
+            found = sorted({p.parent.relative_to(ROOT / "runs").as_posix() for p in (ROOT / "runs").rglob("model*_best.pt")})
+            sys.exit(f"No trained model at {ckpt}\nAvailable for --run: {', '.join(found) or 'none'}")
+        self.net = {1: Model1, 2: Model2}[model]()
+        self.net.load_state_dict(torch.load(ckpt, map_location="cpu", weights_only=True))
+        self.net = self.net.to(self.device).eval().to(memory_format=torch.channels_last)
+        torch.backends.cudnn.benchmark = True
+        self.detect([np.zeros((IMG_SIZE, IMG_SIZE, 3), np.uint8)])          # first call is slow: do it now
+
+    @torch.inference_mode()
+    def detect(self, frames, conf=0.5, prepared=None):
+        """-> for each frame a list of dicts: corners (4x2: TL, BL, BR, TR, in frame pixels), score, color, type.
+
+        prepared: letterbox() results for the frames, if a reader thread already made them."""
+        prepared = prepared or [letterbox(f) for f in frames]
+        x = torch.from_numpy(np.stack([p[0] for p in prepared])).to(self.device)
+        x = (x.flip(3).permute(0, 3, 1, 2).float() / 255).contiguous(memory_format=torch.channels_last)
+        with torch.autocast(self.device.type, dtype=torch.float16, enabled=self.half):
+            raw = self.net(x)
+        results = []
+        for det, (_, scale, (left, top)) in zip(self.net.decode(raw.float(), conf), prepared):
+            corners = (det["corners"].cpu().numpy() - (left, top)) / scale
+            results.append([dict(corners=c, score=s, color=COLOR_NAMES[k], type=TYPE_NAMES[t]) for c, s, k, t in
+                            zip(corners, det["score"].tolist(), det["color"].tolist(), det["type"].tolist())])
+        return results
+
+
+def draw(img, plates, note=""):
+    """Draw detections on img (edited in place)."""
+    unit = max(img.shape[:2]) / 1000                          # line and text size follow the picture size
+    thick, font = max(1, round(2 * unit)), max(0.45, 0.6 * unit)
+    for p in plates:
+        colour, q = DRAW_BGR[p["color"]], p["corners"].round().astype(np.int32)
+        cv2.polylines(img, [q], True, colour, thick, cv2.LINE_AA)
+        text = f"{p['type']} {100 * p['score']:.0f}%"
+        (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font, thick)
+        x = int(np.clip(q[:, 0].min(), 0, max(0, img.shape[1] - w)))
+        y = int(q[:, 1].min() - 6 * max(unit, 1))
+        if y - h < 0:
+            y = min(img.shape[0] - 4, int(q[:, 1].max() + h + 6 * max(unit, 1)))
+        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, font, (0, 0, 0), thick + 2, cv2.LINE_AA)
+        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, font, colour, thick, cv2.LINE_AA)
+    if note:
+        at = (int(10 * max(unit, 1)), int(26 * max(unit, 1)))
+        cv2.putText(img, note, at, cv2.FONT_HERSHEY_SIMPLEX, font, (0, 0, 0), thick + 2, cv2.LINE_AA)
+        cv2.putText(img, note, at, cv2.FONT_HERSHEY_SIMPLEX, font, (255, 255, 255), thick, cv2.LINE_AA)
+    return img
+
+
+def read_image(path):
+    data = np.fromfile(str(path), np.uint8)                   # also works for non-English file names
+    return cv2.imdecode(data, cv2.IMREAD_COLOR) if len(data) else None
+
+
+def write_image(path, img):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imencode(path.suffix, img)[1].tofile(str(path))
+
+
+class App:
+    def __init__(self, args):
+        self.args, self.conf, self.model_no = args, args.conf, args.model
+        self.detectors = {args.model: Detector(args.model, args.run)}
+        self.paused, self.quit, self.window_open = False, False, False
+        print(f"model {args.model} from runs/{args.run} on {self.detectors[args.model].device}")
+
+    @property
+    def detector(self):
+        return self.detectors[self.model_no]
+
+    def show(self, img, wait=1):
+        """Show a frame and handle keys. wait=0: until a key is pressed or the window is closed."""
+        if not self.window_open:
+            cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+            fit = min(1280 / img.shape[1], 760 / img.shape[0], 1.0 if max(img.shape) > 640 else 2.0)
+            cv2.resizeWindow(WINDOW, int(img.shape[1] * fit), int(img.shape[0] * fit))
+            self.window_open = True
+        cv2.imshow(WINDOW, img)
+        while True:
+            key = cv2.waitKey(wait if wait and not self.paused else 30) & 0xFF
+            if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1 or key in (ord("q"), 27):
+                self.quit = True
+            elif key == ord(" "):
+                self.paused = not self.paused and wait != 0
+            elif key in (ord("+"), ord("=")):
+                self.conf = min(0.95, round(self.conf + 0.05, 2))
+            elif key in (ord("-"), ord("_")):
+                self.conf = max(0.05, round(self.conf - 0.05, 2))
+            elif key == ord("m"):
+                self.model_no = 3 - self.model_no
+                if self.model_no not in self.detectors:
+                    self.detectors[self.model_no] = Detector(self.model_no, self.args.run)
+            elif key == ord("s"):
+                out = OUT / f"snapshot_{time.strftime('%Y%m%d_%H%M%S')}.jpg"
+                write_image(out, img)
+                print("saved", out)
+            if self.quit or (wait and not self.paused) or (not wait and key != 255):
+                return
+
+    # ---- images ---------------------------------------------------------
+    def images(self, paths, show):
+        for path in paths:
+            img = read_image(path)
+            if img is None:
+                print("could not read", path)
+                continue
+            plates = self.detector.detect([img], self.conf)[0]
+            out = OUT / f"{path.stem}_detected{path.suffix.lower() if path.suffix.lower() != '.webp' else '.jpg'}"
+            write_image(out, draw(img, plates))
+            found = ", ".join(f"{p['color']} {p['type']} {100 * p['score']:.0f}%" for p in plates) or "no plates"
+            print(f"{path.name}: {found} -> {out}")
+            if show:
+                self.show(img, wait=0)
+                if self.quit:
+                    return
+
+    # ---- video files: read, detect and write run at the same time ---------
+    def video(self, path, show):
+        cap = cv2.VideoCapture(str(path))
+        if not cap.isOpened():
+            print("could not open", path)
+            return
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        fps = fps if 1 <= fps <= 1000 else 30.0
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        size = 1 if show else 16                               # bigger groups are faster but make the preview jerky
+        todo, done, stop = queue.Queue(maxsize=48), queue.Queue(maxsize=48), threading.Event()
+        out = OUT / f"{path.stem}_detected.mp4"
+        OUT.mkdir(exist_ok=True)
+
+        def put(q, item):
+            while not stop.is_set():
+                try:
+                    return q.put(item, timeout=0.2)
+                except queue.Full:
+                    pass
+
+        def reader():
+            while not stop.is_set():
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                put(todo, (frame, letterbox(frame)))
+            put(todo, None)
+
+        def writer():
+            sink = None
+            while (frame := done.get()) is not None:
+                if self.args.width and frame.shape[1] > self.args.width:
+                    h = round(frame.shape[0] * self.args.width / frame.shape[1] / 2) * 2
+                    frame = cv2.resize(frame, (self.args.width // 2 * 2, h), interpolation=cv2.INTER_AREA)
+                if sink is None:
+                    sink = open_writer(out, fps, frame.shape[1], frame.shape[0])
+                sink.write(frame)
+            if sink is not None:
+                sink.release()
+
+        threads = [threading.Thread(target=reader, daemon=True), threading.Thread(target=writer, daemon=True)]
+        for t in threads:
+            t.start()
+        n, hits, t0, last, ended = 0, 0, time.perf_counter(), 0.0, False
+        while not ended and not self.quit:
+            batch = []
+            while len(batch) < size and not ended:
+                item = todo.get()
+                if item is None:
+                    ended = True
+                else:
+                    batch.append(item)
+            if not batch:
+                break
+            frames = [b[0] for b in batch]
+            for frame, plates in zip(frames, self.detector.detect(frames, self.conf, [b[1] for b in batch])):
+                n, hits = n + 1, hits + bool(plates)
+                draw(frame, plates)
+                done.put(frame)
+                if show:
+                    if self.args.realtime:
+                        time.sleep(max(0.0, t0 + n / fps - time.perf_counter()))
+                    now = time.perf_counter()
+                    if self.args.realtime or now - last > 1 / 60:          # drawing the window more often only costs time
+                        last = now
+                        view = draw(frame.copy(), [], f"{n / (now - t0):.0f} FPS  model {self.model_no}  conf {self.conf:.2f}  {n}/{total}")
+                        self.show(view)
+                        if self.quit:
+                            break
+            if not show and n % 320 == 0:
+                print(f"  {n}/{total} frames, {n / (time.perf_counter() - t0):.0f} per second", flush=True)
+        stop.set()
+        done.put(None)
+        threads[1].join()
+        threads[0].join(timeout=2)
+        cap.release()
+        took = time.perf_counter() - t0
+        print(f"{path.name}: {n} frames in {took:.1f} s ({n / max(took, 1e-9):.0f} per second, video runs at {fps:.0f}), "
+              f"plates in {hits} frames -> {out}")
+
+    # ---- webcam: always work on the newest frame ---------------------------
+    def webcam(self, number):
+        cap = cv2.VideoCapture(number, cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY)
+        if not cap.isOpened():
+            sys.exit(f"Could not open camera {number}. Is another program using it? Other cameras: try 1 or 2.")
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))       # without this many webcams are slow at 720p
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        cap.set(cv2.CAP_PROP_FPS, 60)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        if self.args.exposure is not None:
+            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)
+            cap.set(cv2.CAP_PROP_EXPOSURE, self.args.exposure)
+        latest, fresh, stop = [None], threading.Event(), threading.Event()
+
+        def reader():
+            while not stop.is_set():
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                latest[0] = frame
+                fresh.set()
+            stop.set()
+            fresh.set()
+
+        thread = threading.Thread(target=reader, daemon=True)
+        thread.start()
+        sink, sink_fps, out = None, 30.0, OUT / f"webcam_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+        rate, before, start, written = 0.0, time.perf_counter(), None, 0
+        print("q or Esc in the window quits")
+        while not self.quit:
+            if not fresh.wait(timeout=5) or stop.is_set():
+                print("the camera stopped sending pictures")
+                break
+            fresh.clear()
+            frame = latest[0].copy()
+            t = time.perf_counter()
+            plates = self.detector.detect([frame], self.conf)[0]
+            now = time.perf_counter()
+            ms = 1000 * (now - t)
+            rate = 0.9 * rate + 0.1 / max(now - before, 1e-6) if rate else 1 / max(now - before, 1e-6)
+            before = now
+            draw(frame, plates)
+            if self.args.save:
+                if sink is None:
+                    OUT.mkdir(exist_ok=True)
+                    sink, start = open_writer(out, sink_fps, frame.shape[1], frame.shape[0]), now
+                while written <= (now - start) * sink_fps:     # keep the recording at true speed
+                    sink.write(frame)
+                    written += 1
+            if self.args.no_show:
+                continue
+            self.show(draw(frame, [], f"{rate:.0f} FPS  {ms:.1f} ms  model {self.model_no}  conf {self.conf:.2f}"))
+        stop.set()
+        thread.join(timeout=2)
+        cap.release()
+        if sink is not None:
+            sink.release()
+            print("saved", out)
+
+
+def open_writer(path, fps, w, h):
+    """H.264 if Windows can encode it (plays everywhere), otherwise MPEG-4."""
+    if sys.platform == "win32" and w % 2 == 0 and h % 2 == 0:
+        sink = cv2.VideoWriter(str(path), cv2.CAP_MSMF, cv2.VideoWriter_fourcc(*"H264"), fps, (w, h))
+        if sink.isOpened():
+            return sink
+    sink = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    if not sink.isOpened():
+        raise RuntimeError(f"could not write {path}")
+    return sink
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("source", nargs="+", help="image, video, folder, 'webcam' or a camera number")
+    p.add_argument("--model", type=int, choices=[1, 2], default=1)
+    p.add_argument("--run", default="v3")
+    p.add_argument("--conf", type=float, default=0.5)
+    p.add_argument("--save", action="store_true")
+    p.add_argument("--no-show", action="store_true")
+    p.add_argument("--realtime", action="store_true")
+    p.add_argument("--width", type=int)
+    p.add_argument("--exposure", type=float)
+    args = p.parse_args()
+
+    if len(args.source) == 1 and (args.source[0] == "webcam" or args.source[0].isdigit()):
+        App(args).webcam(0 if args.source[0] == "webcam" else int(args.source[0]))
+        return
+    files = []
+    for s in map(Path, args.source):
+        if not s.exists():
+            sys.exit(f"Not found: {s}")
+        files += sorted(f for f in s.iterdir() if f.is_file()) if s.is_dir() else [s]
+    images = [f for f in files if f.suffix.lower() in IMAGES]
+    videos = [f for f in files if f.suffix.lower() in VIDEOS]
+    if not images and not videos:
+        sys.exit("No images or videos found. Supported: " + " ".join(sorted(IMAGES | VIDEOS)))
+    show = not args.no_show and len(files) == 1
+    app = App(args)
+    app.images(images, show)
+    for v in videos:
+        if app.quit:
+            break
+        app.video(v, show)
+
+
+if __name__ == "__main__":
+    main()

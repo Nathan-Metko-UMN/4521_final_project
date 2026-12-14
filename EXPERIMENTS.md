@@ -9,6 +9,7 @@ All training uses synthetic images only. Real frames are used only for scoring.
 |---|---|
 | Image generator, all effects explained at the top | `image_generation.py` |
 | Light bar glow and exposure | `tools/add_glow.py` |
+| Try a model on your own images, videos or webcam | `detect.py`, or drop files on `detect.bat` |
 | Training script | `tools/train_trial.py` |
 | Scoring on real footage, with the test rules at the top | `tools/eval_real.py` |
 | Leave-one-out runs | `tools/ablation.py` |
