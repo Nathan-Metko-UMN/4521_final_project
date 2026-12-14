@@ -19,3 +19,6 @@ runs/
 Thumbs.db
 .DS_Store
 detections/
+
+# Upload for MSI (made by msi/pack.py)
+msi/*.tar
