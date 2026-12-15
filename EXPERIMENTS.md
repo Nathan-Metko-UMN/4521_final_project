@@ -460,6 +460,24 @@ real arena has no shiny floor.
 
 The icon test paints plates over itself; it does not use the generator's option.
 
+## Every real image (2026-12-14)
+
+Version 7 and version 8 (two runs each) are scored on all the real footage we have, with
+`tools/score_all.py` -> `results/all_real.md`. The choice between them is still made only by the
+version 8 rule above, on development footage; these numbers do not change it. Heldout and blind
+footage were not used for any choice since blind was scored once early on, so they are the fair
+numbers for the report.
+
+New footage: **HBUT** (`data/real/robot_cameras/hbut`), 3,207 competition images from the Roboflow
+dataset `hbutrobomaster/robomaster_armor` (CC BY 4.0). 4,390 plates are a 1 or 3 and are tested; the
+2s and 4s are ignored. Its classes are only numbers; which is which was read off sample crops
+(`hbut/SOURCE.txt`). It has boxes, not light-bar corners, and the boxes are taller than the light
+bars. So for HBUT only, each predicted plate is turned into a whole-plate box first: the light-bar
+box made 2.1 times as tall, the ratio of plate to light bar in the official CAD (125.2 to 59.7 mm).
+Checked with version 7 before any scoring: then 73% of the overlapping pairs reach IoU 0.5 (26%
+without it). Their boxes are about 1.6 times the light-bar height, shorter than the whole plate,
+but the ratio was not fitted to them. HBUT scores are therefore a bit low for every model alike.
+
 ## Timeline (2026-12-13)
 
 | Commit | What |

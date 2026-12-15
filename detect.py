@@ -12,7 +12,7 @@ On Windows you can also drop a file or folder on detect.bat, or double-click it 
 
 Options:
     --model 1          1_aug (default, the most accurate), 1 (the one before it), 1_large or 2
-    --run v4           which trained version, a folder under runs/ (default: v6 for 1_aug and 1_large, v4 for 1 and 2)
+    --run v4           which trained version, a folder under runs/ (default: v7 for 1_aug, v6 for 1_large, v4 for 1 and 2)
     --conf 0.5         lowest confidence to draw; higher = fewer false alarms
     --save             also record the webcam
     --no-show          no window, only save (fastest)
