@@ -6,15 +6,19 @@ confidence 0.5. Best first. Development footage: it guided choices, so it is not
 
 | Model | Trained on | dev AP | dev_mixed AP | Average | Plates found | False alarms | Red called blue |
 |---|---|---|---|---|---|---|---|
+| Model 1 Large Aug | version 7 images, second seed (MSI) | 0.937 | 0.960 | **0.949** | 1451 of 1566 | 108 | 29 of 620 |
 | Model 1 Aug | version 7, second seed | 0.937 | 0.955 | **0.946** | 1425 of 1566 | 102 | 12 of 620 |
 | Model 1 Aug | version 7 + 20 epochs at lr 0.0003, second seed (MSI) | 0.934 | 0.954 | **0.944** | 1421 of 1566 | 100 | 17 of 620 |
 | Model 1 Aug | version 6, 40 epochs, second seed (MSI) | 0.942 | 0.946 | **0.944** | 1408 of 1566 | 133 | 28 of 620 |
 | Model 1 Aug | version 6, 40 epochs (MSI) | 0.935 | 0.941 | **0.938** | 1396 of 1566 | 102 | 26 of 620 |
 | Model 1 Aug | version 7: tilt, very dark images, 40 epochs | 0.920 | 0.955 | **0.937** | 1420 of 1566 | 107 | 8 of 620 |
+| Model 1 Large Aug | version 7 images (MSI) | 0.906 | 0.967 | **0.937** | 1440 of 1566 | 93 | 30 of 620 |
 | Model 1 Aug | version 7 + 20 epochs at lr 0.0003 (MSI) | 0.913 | 0.957 | **0.935** | 1416 of 1566 | 94 | 13 of 620 |
 | Model 1 Aug | images version 6 | 0.936 | 0.916 | **0.926** | 1348 of 1566 | 101 | 31 of 620 |
 | YOLO26 | YOLO26 small, pretrained, v4 | 0.934 | 0.910 | **0.922** | 1361 of 1566 | 89 | 6 of 620 |
+| Model 2 Aug | version 7 images, second seed (MSI) | 0.909 | 0.931 | **0.920** | 1405 of 1566 | 171 | 10 of 620 |
 | Model 1 Aug | images version 6, second seed | 0.917 | 0.910 | **0.914** | 1323 of 1566 | 111 | 19 of 620 |
+| Model 2 Aug | version 7 images (MSI) | 0.881 | 0.938 | **0.909** | 1413 of 1566 | 162 | 4 of 620 |
 | YOLO26 | YOLO26 nano, pretrained, v6 | 0.841 | 0.892 | **0.867** | 1302 of 1566 | 153 | 12 of 620 |
 | Model 1 Large | images version 6 | 0.826 | 0.903 | **0.865** | 1293 of 1566 | 108 | 51 of 620 |
 | Model 1 Aug | images version 4 | 0.849 | 0.870 | **0.860** | 1256 of 1566 | 148 | 81 of 620 |

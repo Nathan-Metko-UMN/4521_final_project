@@ -412,6 +412,30 @@ AP 0.942); two runs differ by about 0.01:
   the default stays Model 1 Aug.
 - Scored with `tools/check_weak_spots.py` and `tools/check_false_alarms.py`, as version 7.
 
+**Result: neither passes.** Model 1 Aug stays the default, and Model 2 is not written down as the
+faster choice. All four ran the full 40 epochs, still improving slightly at the end.
+
+| Two runs, average | Model 1 Aug | Model 1 Large + changes | Model 2 + changes |
+|---|---|---|---|
+| Real footage, average AP | 0.942 | **0.943** (0.937, 0.949) | **0.915** (0.909, 0.920) |
+| Needed | | 0.952 to replace | 0.932 as faster choice |
+| Real plates found | 90.9% | 92.3% | 90.0% |
+| False alarms on real footage | 104 | 100 | 166 |
+| Red plates called blue (of 620) | 10 | 30 | 7 |
+| Real plates tilted more than 20 degrees, found | 85.0% | 91.3% | 83.0% |
+| Real plates tilted more than 35 degrees, found | 71% | 82% | 67% |
+| Very dark synthetic images, AP | 0.974 | 0.980 | 0.962 |
+| Icon painted over, still found | 37% | 49% | 54% |
+| False alarms on 2,000 plate-free synthetic images | 70 | 59 | 102 |
+| Computation per image | 10.9 GFLOPs | 20.0 GFLOPs | 5.3 GFLOPs |
+
+Before, without the changes, Model 2 had 0.705 and Model 1 Large 0.865 (version 6 images). The
+random changes help every network a lot, and once all three have them they end up close together.
+Model 1 Large has the same real score as Model 1 Aug for twice the computation. It finds more
+tilted plates, but calls more red plates blue and leans on the icon even less. Model 2 finds about
+as many plates, but has 60% more false alarms. It sees the image on a 4 times coarser grid, so it
+relies more on the light bars alone.
+
 ## Version 8: plates without our icons, lamps, plate-free images (2026-12-14)
 
 Same network and training as version 7. The images change:
