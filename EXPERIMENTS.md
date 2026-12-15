@@ -333,6 +333,23 @@ called blue 25 to 10. Neither run stopped early: both kept improving until epoch
 Not known: which of the three changes (very dark images, tilt, 40 instead of 10 epochs) did it.
 `v6_long` (version 6 images, 40 epochs) answers part of that.
 
+**`v6_long` result** (version 6 images, no tilt, no very dark images, 40 epochs, two runs on MSI;
+no rule, it only explains version 7):
+
+| Two runs, average | Version 6 (10 epochs) | v6_long (40 epochs) | Version 7 |
+|---|---|---|---|
+| Real footage, average AP | 0.920 | **0.941** (0.938, 0.944) | 0.942 |
+| Real plates tilted more than 20 degrees, found | 64.8% | 73.3% | 85.0% |
+| Real plates tilted more than 35 degrees, found | 34% | 44% | 71% |
+| Very dark synthetic images, AP | 0.922 | 0.928 | 0.974 |
+| False alarms on real footage | 106 | 118 (102, 133) | 104 |
+| Icon painted over, still found | 25% | 35% (38%, 31%) | 37% |
+| False alarms on 2,000 plate-free synthetic images | | 67 (64, 69) | 70 (65, 74) |
+
+So almost all of the gain in the real score came from training 4 times longer. The tilt and the
+very dark images are what made tilted plates and very dark images better. Training longer does
+not fix the icon problem; it made it a bit worse.
+
 A weak spot found afterwards (`tools/check_false_alarms.py`): with the icon painted over, version 7
 still finds 37% of the plates (version 6: 25%), mostly calling them sentry. On real footage a third
 of its false alarms are plates nobody labelled, the rest mostly reflections on the floor, rows of

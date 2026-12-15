@@ -7,6 +7,8 @@ confidence 0.5. Best first. Development footage: it guided choices, so it is not
 | Model | Trained on | dev AP | dev_mixed AP | Average | Plates found | False alarms | Red called blue |
 |---|---|---|---|---|---|---|---|
 | Model 1 Aug | version 7, second seed | 0.937 | 0.955 | **0.946** | 1425 of 1566 | 102 | 12 of 620 |
+| Model 1 Aug | version 6, 40 epochs, second seed (MSI) | 0.942 | 0.946 | **0.944** | 1408 of 1566 | 133 | 28 of 620 |
+| Model 1 Aug | version 6, 40 epochs (MSI) | 0.935 | 0.941 | **0.938** | 1396 of 1566 | 102 | 26 of 620 |
 | Model 1 Aug | version 7: tilt, very dark images, 40 epochs | 0.920 | 0.955 | **0.937** | 1420 of 1566 | 107 | 8 of 620 |
 | Model 1 Aug | images version 6 | 0.936 | 0.916 | **0.926** | 1348 of 1566 | 101 | 31 of 620 |
 | YOLO26 | YOLO26 small, pretrained, v4 | 0.934 | 0.910 | **0.922** | 1361 of 1566 | 89 | 6 of 620 |
