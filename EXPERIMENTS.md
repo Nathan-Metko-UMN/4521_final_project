@@ -677,6 +677,87 @@ Seen on the sheets:
 next to its plates, unlit robots, and robot bodies that can be seen from above and lean as a whole.
 Point 1 is not a generator problem. This uses development footage only, which our rules allow.
 
+## Version 9: referee-system lights on the robots (plan approved 2026-12-15)
+
+**Goal set by the user (2026-12-15):** a synthetic-only model as good as the best open-source
+RoboMaster detectors, or at least as good as our fine-tuned model (v8 + real footage). It is
+compared with them in the section "Open-source RoboMaster detectors compared". The rule below
+still decides version 9 on development footage only.
+
+We decided not to render whole robots: there are too many robot shapes. Instead, version 9 adds the
+lights that every robot is required to carry, placed where the rules and other teams put them. All
+of it is drawn **without a label**, so the model learns that a light next to a plate is not a plate.
+
+**What the rules say**: 2027 University Series Robot Specification Manual V1.0.0 (20261028),
+§3.5 and §3.8. It is on the BBS rules hub, https://bbs.robomaster.com/wiki/20204847/1969149, not on
+robomaster.com. The FI02 and LI01 module guides were also used.
+- **Light Indicator Module (LI01)**: one each on the heavy, infantry and sentry robots.
+  - It is unchanged: a horizontal bar, 285 × 50 × 85 mm, with a long front light strip and a short
+    top light at each end. It shows the team colour, HP, buffs and offline state (yellow).
+  - **The only hard rule is S116**: the line between the left and right auxiliary lights must be
+    parallel to the ground (the bar is level). Being fully visible from 45 degrees up and down from
+    at least one side is a recommendation only.
+  - It may be mounted "on a suitable position on the robot". In 2027 there is no rule that it sits
+    on the armor frame, no minimum height and **no "highest point" rule for the sentry**. Older
+    manuals had those: 2023 S89–S91, 2025 S128–S129.
+- **RFID Interaction Module (FI02)**: one each on the heavy, infantry and sentry robots.
+  - It is a 122 × 106 × 18 mm box screwed to the chassis "at an appropriate distance from the
+    ground" (it reads cards within 100 mm). It has an LED strip along each of its four edges:
+    steady or flashing red/blue when working, white after a card, yellow on a warning.
+  - **S146**: it must stay inside the rectangle formed by the armor modules.
+  - I first thought it was out of sight. The user pointed out that it often sits under an armor
+    plate and looks like a horizontal light.
+  - A contact sheet of the area below 144 plates on development footage (taber + mixed_seen; real
+    frames, kept in the scratchpad, not committed) confirms it. Under many front plates there is a
+    short horizontal strip in the team colour, centred under the plate, about half to three
+    quarters of the plate's width, close to the floor. It often lights a large patch of floor below
+    the robot.
+  - A light bar above the robot is also often visible: team colour, white or orange.
+- **Speed Monitor Module**: a small box at the gun's muzzle with LED strips.
+- The armor modules become dot-matrix screens in 2027. Our footage is older, so this is ignored.
+
+**Changes** (each one is its own `--features` name, so it can be switched off):
+1. `lightbar`: render DJI's **official CAD of the LI01** in Blender (`tools/render_lights.py`).
+   The STEP files come from the robomaster.com product pages for LI01 and FI02 and are converted
+   with `tools/step_to_stl.py`.
+   - It is rendered at every 10 degrees of turn and the same camera tilts as the plate renders.
+   - The plain render and the light mask are separate, so the generator adds the light colour and
+     the same glow and blur as the plate bars. `place_robot` draws it in 3D with the robot's plates:
+   - on 75% of robots, always level, in one of these places:
+     - above one random plate, 0–10 cm over its top edge (55%)
+     - on top of the robot, centred, 15–45 cm above the plates (30%)
+     - at mid-height on the robot's side (15%)
+   - the same choices for every type, including sentry, since 2027 has no sentry rule
+   - colour: team colour 85%, yellow 10%, off 5%; off on unlit robots, sometimes yellow
+2. `rfid`: DJI's official CAD of the FI02 (four edge light strips), under the chassis, centred below one
+   plate, 2–6 cm above the floor and 0–10 cm inward of the plate, so it is seen nearly edge-on as a
+   short horizontal strip. It is on 60% of robots, in the team colour (yellow 5%), and off on unlit
+   robots. Under 70% of them there is a soft patch of the same colour on the floor below (drawn in
+   2D). The ranges are wider than what the sheet shows.
+3. `muzzle`: the speed monitor, a small box with light panels (no CAD found), at gun height on
+   25% of robots. It is weak evidence, so
+   keep it rare.
+4. `loose`: 10% of plates drawn on their own again, upright like before version 6 (the
+   `mount` placement), never lying down or held.
+5. `steep`: new plate renders with the camera looking down 35 and 45 degrees (`data/plates/renders_steep`;
+   25 degrees already existed). Together with 25, they make about 15% of robots (shares 0.06 each),
+   for the plates seen from above.
+6. `unlit30`: unlit robots from 20% to 30%.
+
+`--features v9` is version 8's set (`v6 shutter lamps icons`) plus these six.
+
+**Rule, written before training.** Two runs (seeds 0 and 1), averaged, scored the same way as
+version 8 (`tools/eval_real.py score`: development footage, dev and dev_mixed, OURS counting,
+confidence 0.5). Version 9 replaces version 8 only if all three hold:
+
+| Two runs, average | Version 8 | Needed |
+|---|---|---|
+| Real footage, average AP | 0.939 | at least 0.93 |
+| Real plates found | 89.5% | more than 89.5% |
+| Real false alarms (confidence 0.5) | 52 | at most 52 |
+
+The final model is frozen on 2026-12-16 whatever happens.
+
 
 | Commit | What |
 |---|---|

@@ -97,9 +97,14 @@ MIN_LEGIBLE_PX = 9
 
 
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
-EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty", "icons"]
+EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty", "icons",
+                  "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30"]     # last line: version 9
+MODULES = ["lightbar", "rfid", "muzzle"]                    # referee-system lights, tools/render_lights.py
+LIGHTS_DIR = "renders_lights"                                # their renders, next to renders_raw
+STEEP_SHARE = {25: 0.06, 35: 0.06, 45: 0.06}                # camera looking down steeply (version 9 "steep")
 VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mount", "dark", "overexposed", "cover", "worn"]
 VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
+VERSION_9 = VERSION_6 + ["shutter", "lamps", "icons", "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30"]
 CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
 
 
@@ -569,6 +574,105 @@ def draw_robot(rng):
     return [(90 * k, (along, across)[k % 2], float(side[k]), float(heights[k])) for k in range(4)]
 
 
+def robot_lights(rng, features, color, heading, tilt, layout, to_camera, to_image):
+    """Version 9: the referee-system lights of one robot, drawn without a label.
+
+    Where they go comes from the 2027 Robot Specification Manual (3.5 light indicator: level, anywhere
+    on the robot; 3.8 / S146 RFID: under the chassis, inside the armor rectangle), the FI02 guide (a
+    light strip on each edge), teams' robots (light bar on top of a plate's frame or on top of the
+    robot) and development footage (the RFID strip just above the floor under a plate, lighting the
+    floor). Ranges are wider than what was seen. Heights are metres from the plates' centre height.
+    Returns dicts: entry (render), at/zoom (image point of its origin, pixels per metre there), depth,
+    bgr (light colour, None = unlit) and, for some RFID modules, floor (image point below it)."""
+    out = []
+
+    def colour(yellow):
+        team = color
+        if color == "off":                                   # unlit robot: its modules mostly off too
+            kind = rng.choice(["off", "yellow", "team"], p=[0.6, 0.25, 0.15])
+            team = str(rng.choice(["red", "blue"]))
+        else:
+            kind = rng.choice(["team", "yellow", "off"], p=[0.95 - yellow, yellow, 0.05])
+        if kind == "off":
+            return None
+        if kind == "yellow":                                 # starting up or offline
+            return [log_uniform(rng, 0.02, 0.15), log_uniform(rng, 0.45, 0.8), 1.0]
+        return random_led_bgr(team, rng)
+
+    def add(module, face, direction, radius, side, height, yellow):
+        yaw = int(round(((face + 180) % 360 - 180) / 10)) * 10
+        yaw = (yaw + 180) % 360 - 180 if module == "lightbar" else yaw % 180      # the others look alike from behind
+        entry = _shared["lights"].get((module, yaw, tilt))
+        if entry is None:
+            return None
+        p = to_camera(direction, radius, side, height)
+        at, zoom = to_image(p)
+        out.append(dict(entry=entry, at=at, zoom=zoom, depth=p[1], bgr=colour(yellow)))
+        return out[-1]
+
+    if "lightbar" in features and rng.random() < 0.75:
+        spot = rng.choice(3, p=[0.55, 0.30, 0.15])
+        if spot == 0:                                        # on top of one plate's frame, facing the same way
+            turn, r, sd, h = layout[int(rng.integers(4))]
+            add("lightbar", heading + turn, heading + turn, r - rng.uniform(0, 0.05), sd + rng.uniform(-0.03, 0.03),
+                h + rng.uniform(0.065, 0.16), 0.10)
+        elif spot == 1:                                      # on top of the robot
+            add("lightbar", heading + 90 * int(rng.integers(4)) + rng.normal(0, 5), rng.uniform(0, 360),
+                rng.uniform(0, 0.12), 0.0, rng.uniform(0.15, 0.45), 0.10)
+        else:                                                # on the body, between two plates
+            turn = 45 + 90 * int(rng.integers(4))
+            add("lightbar", heading + turn, heading + turn, rng.uniform(0.15, 0.25), 0.0, rng.uniform(0.0, 0.15), 0.10)
+    if "rfid" in features and rng.random() < 0.6:
+        turn, r, sd, h = layout[int(rng.integers(4))]
+        radius, low = r * rng.uniform(0.3, 1.0), h - rng.uniform(0.08, 0.18)
+        m = add("rfid", heading + turn, heading + turn, radius, sd, low, 0.05)
+        if m and m["bgr"] is not None and rng.random() < 0.7:
+            m["floor"] = to_image(to_camera(heading + turn, radius, sd, low - rng.uniform(0.02, 0.06)))
+    if "muzzle" in features and rng.random() < 0.25:
+        d = heading + rng.uniform(-60, 60)                   # the gimbal turns on its own
+        add("muzzle", d, d, rng.uniform(0.15, 0.3), 0.0, rng.uniform(0.2, 0.4), 0.0)
+    return out
+
+
+def add_floor_glow(canvas, m, centre, tilt, gain, rng):
+    """A soft patch of the RFID module's light on the floor below it."""
+    (pt, zoom), bgr = m["floor"], m["bgr"]
+    a = rng.uniform(0.08, 0.25) * zoom                       # half width, pixels
+    if a < 2:
+        return
+    b = max(1.0, a * max(0.12, np.sin(np.radians(tilt + 6))))
+    mask = np.zeros(canvas.shape[:2], np.float32)
+    cv2.ellipse(mask, (int(pt[0] + centre[0]), int(pt[1] + centre[1] + 0.5 * b)), (int(a), int(b)), 0, 0, 360, 1.0, -1)
+    mask = cv2.GaussianBlur(mask, (0, 0), max(1.0, 0.5 * b))
+    add_light(canvas, mask, bgr, min(1.5, gain * log_uniform(rng, 0.02, 0.15)), max(1.0, 0.6 * a))
+
+
+def draw_module(canvas, m, look, centre, c, sn, rng):
+    """Draw one referee-system module (render + its light mask) where robot_lights put it."""
+    e = m["entry"]
+    src = Path(e["file"])
+    rgba = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
+    kw = {k: v for k, v in look.items() if k != "led_bgr"}
+    if m["bgr"] is None:
+        out = camera_look(rgba, None, "off", **kw)
+    else:
+        kw["led_gain"] = kw["led_gain"] * log_uniform(rng, 0.5, 1.5)
+        led = read_led_mask(src.with_name(src.stem + "_led.png"))
+        out = camera_look(rgba, led, "red", bar_len=0.055 * e["px_per_m"], led_bgr=m["bgr"], **kw)
+    out = out.astype(np.float32) / 255
+    premult = np.dstack([out[..., :3] * out[..., 3:], out[..., 3]])
+    size, scale = premult.shape[0], m["zoom"] / e["px_per_m"]          # image pixels per render pixel
+    small = max(4, int(round(size * scale)))
+    if small < size:
+        premult = cv2.resize(premult, (small, small), interpolation=cv2.INTER_AREA)
+    f = premult.shape[0] / size
+    k, origin = scale / f, np.float64(e["origin_px"]) * f
+    mtx = np.float64([[k * c, k * sn, 0], [-k * sn, k * c, 0]])
+    mtx[:, 2] = m["at"] + centre - 0.5 - mtx[:, :2] @ (origin - 0.5)
+    layer = cv2.warpAffine(premult, mtx, (SIZE, SIZE), flags=cv2.INTER_LINEAR)
+    canvas[:] = layer[..., :3] + canvas * (1 - layer[..., 3:])
+
+
 def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=(), bars_look=None):
     """Draw the four plates of one robot onto canvas. Returns (labels, plates drawn without a label).
 
@@ -577,7 +681,8 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
     views = _shared["mounted"]
     heading = int(rng.integers(-9, 9)) * 5                   # yaw of the plate that faces us most
     tilts = sorted({k[3] for k in views})
-    share = np.array([CAMERA_SHARE.get(t, 0.05) for t in tilts])
+    steep = STEEP_SHARE if "steep" in features else {}
+    share = np.array([CAMERA_SHARE.get(t, steep.get(t, 0.05)) for t in tilts])
     tilt = int(rng.choice(tilts, p=share / share.sum()))
     roll = float(rng.normal(0, 1.5 if rng.random() < 0.85 else 10))
     layout = draw_robot(rng)
@@ -650,8 +755,16 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
         return [], []
     taken.append(box)
 
+    lights = robot_lights(rng, features, color, heading, tilt, layout, to_camera, to_image) if "lights" in _shared else []
+    for m in lights:
+        if "floor" in m:
+            add_floor_glow(canvas, m, centre, tilt, look["led_gain"], rng)
+
     labels, others = [], []
-    for q in sorted(plates, key=lambda q: -q["depth"]):      # far plates first
+    for q in sorted(plates + lights, key=lambda q: -q["depth"]):      # far things first
+        if "bgr" in q:                                       # a referee-system module, not a plate
+            draw_module(canvas, q, look, centre, c, sn, rng)
+            continue
         src = Path(q["entry"]["file"])
         rgba = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
         mask = src.with_name(src.stem + "_led.png")
@@ -770,8 +883,12 @@ def _init_worker(seed, raw_dir, bg_roots, out, features=(), bg_split="all"):
         folder = (raw_dir.parent / "renders_mounted").resolve()
         _shared["mounted"] = load_views(folder)
     if "robot" in features:                                  # plus plates seen from the side, and ramps
-        _shared["mounted"] = {k: v for name in ("renders_mounted", "renders_robot_extra")
-                              for k, v in load_views((raw_dir.parent / name).resolve()).items()}
+        folders = ("renders_mounted", "renders_robot_extra") + (("renders_steep",) if "steep" in features else ())
+        _shared["mounted"] = {k: v for name in folders for k, v in load_views((raw_dir.parent / name).resolve()).items()}
+    if any(f in features for f in MODULES):                  # version 9: referee-system lights
+        folder = (raw_dir.parent / LIGHTS_DIR).resolve()
+        _shared["lights"] = {(e["module"], e["yaw"], e["camera"]): dict(e, file=str(folder / e["file"]))
+                             for e in json.loads((folder / "labels.json").read_text())}
 
 
 def mounted_view(entry, beside, rng, max_yaw=75):
@@ -829,11 +946,13 @@ def make_image(i):
         count = 0
     elif "robot" in features:
         for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.10, 0.50, 0.30, 0.10]))):
-            color = str(rng.choice(COLORS, p=[0.5, 0.5, 0] if "faint" in features else [0.4, 0.4, 0.2] if "balance" in features else [0.45, 0.45, 0.1]))
+            color = str(rng.choice(COLORS, p=[0.5, 0.5, 0] if "faint" in features else [0.35, 0.35, 0.3] if "unlit30" in features
+                                   else [0.4, 0.4, 0.2] if "balance" in features else [0.45, 0.45, 0.1]))
             seen, side = place_robot(canvas, str(rng.choice(TYPES)), color, exposure, rng, taken, plate_light, features, bars_look)
             plates += seen
             unlabelled += side
-        count = 0
+        # Version 9: a few plates on their own again (about 10% of plates), upright as mounted.
+        count = int("loose" in features and rng.random() < 0.25)
     for _ in range(count):
         # Every plate after the first is often on the same robot as the one before it.
         beside = plates[-1] if "pairs" in features and plates and rng.random() < 0.7 else None
@@ -846,6 +965,10 @@ def make_image(i):
                 break
         if "mount" in features:
             entry, beside = mounted_view(entry, beside, rng)
+        elif "loose" in features:                            # never at a free angle (lying down, held)
+            yaw = int(rng.integers(-15, 16)) * 5
+            camera = int(rng.choice(list(CAMERA_SHARE), p=list(CAMERA_SHARE.values())))
+            entry = _shared["mounted"][entry["plate"], entry["color"], yaw, camera]
         label = place_plate(canvas, entry, _shared["raw_dir"], exposure, rng, taken, plate_light, features, beside, bars_look)
         if label:
             plates.append(label)
@@ -899,12 +1022,14 @@ def main():
                    default=["data/backgrounds/coco_val2017", "data/backgrounds/indoor67"])
     p.add_argument("--bg-split", choices=["all", "train", "val"], default="all",
                    help="keep training and validation images on different backgrounds")
-    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5", "v6"])
+    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5", "v6", "v9"])
     p.add_argument("--relabel", action="store_true", help="only rewrite the label files of --out")
     args = p.parse_args()
     if "v5" in args.features:
         args.features = VERSION_5
-    if "v6" in args.features:
+    if "v9" in args.features:                               # version 8's set (v6 shutter lamps icons) + version 9
+        args.features = VERSION_9 + [f for f in ("faint", "black", "empty") if f in args.features]
+    elif "v6" in args.features:
         args.features = VERSION_6 + [f for f in ("faint", "black", "shutter", "lamps", "empty", "icons") if f in args.features]
     if args.relabel:
         relabel(args.out)
