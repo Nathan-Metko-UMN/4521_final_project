@@ -67,6 +67,14 @@ Version 6, "--features v6" (version 5 with mount and pairs replaced by robot, pl
                  or another character. No label, so two light bars alone are not enough. Not on
                  robots smaller than 14 px between the bars, where no icon can be read anyway
 Version 8 = v6 + lamps + shutter + icons, see EXPERIMENTS.md
+Version 9 = version 8 + lightbar rfid muzzle loose steep unlit30, see EXPERIMENTS.md
+Version 10, "--features v10" = version 9 without unlit30, plus:
+    unlit10      unlit robots 10% (version 8: 20%, version 9: 30%). Unlit plates matter least
+    readable     unlit robots get more light (sticker at least 0.2 instead of 0.12), and after the
+                 image is finished, an unlit plate whose contrast inside its label (grey levels,
+                 95th minus 5th percentile) is under READABLE_CONTRAST is drawn but not labelled:
+                 a dark smudge is not an unlit plate. 98% of the real unlit plates of the
+                 development footage are above 30 at 416 px
 
 Output:
     <out>/images/000000.jpg ...
@@ -98,13 +106,16 @@ MIN_LEGIBLE_PX = 9
 
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
 EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty", "icons",
-                  "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30"]     # last line: version 9
+                  "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30",     # version 9
+                  "unlit10", "readable"]                                           # version 10
 MODULES = ["lightbar", "rfid", "muzzle"]                    # referee-system lights, tools/render_lights.py
 LIGHTS_DIR = "renders_lights"                                # their renders, next to renders_raw
 STEEP_SHARE = {25: 0.06, 35: 0.06, 45: 0.06}                # camera looking down steeply (version 9 "steep")
 VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mount", "dark", "overexposed", "cover", "worn"]
 VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
 VERSION_9 = VERSION_6 + ["shutter", "lamps", "icons", "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30"]
+VERSION_10 = [f for f in VERSION_9 if f != "unlit30"] + ["unlit10", "readable"]
+READABLE_CONTRAST = 30                                       # version 10 "readable", grey levels 0-255
 CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
 
 
@@ -726,7 +737,7 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
         look["exposure"] = light * log_uniform(rng, 0.7, 1.4)
         look["led_bgr"] = random_led_bgr(color, rng)
         # The sticker must be visible: it is all an unlit plate has, and tells a one-bar plate from a lamp.
-        enough = 0.2 if bars_look == "over" else 0.12 if color == "off" else 0.06
+        enough = 0.2 if bars_look == "over" else (0.2 if "readable" in features else 0.12) if color == "off" else 0.06
         if bars_look != "faint":
             look["exposure"] = look["exposure"] * max(1.0, enough / float(np.mean(look["exposure"])))
     if bars_look == "faint":                                 # plain bars with a hard edge, no light around them
@@ -855,6 +866,14 @@ def camera_noise(img, rng, features=(), still=False):
     return np.clip(img + rng.normal(0, noise, img.shape).astype(np.float32), 0, 1)
 
 
+def plate_contrast(grey, quad):
+    """95th minus 5th percentile of the grey levels inside the label quad (0-255)."""
+    m = np.zeros_like(grey)
+    cv2.fillConvexPoly(m, np.array(quad, np.float32).round().astype(np.int32), 1)
+    v = grey[m > 0]
+    return float(np.percentile(v, 95) - np.percentile(v, 5)) if len(v) >= 8 else 0.0
+
+
 def write_label_file(path, plates):
     """One line per plate, in pixels: color type x_tl y_tl x_bl y_bl x_br y_br x_tr y_tr."""
     lines = []
@@ -946,7 +965,8 @@ def make_image(i):
         count = 0
     elif "robot" in features:
         for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.10, 0.50, 0.30, 0.10]))):
-            color = str(rng.choice(COLORS, p=[0.5, 0.5, 0] if "faint" in features else [0.35, 0.35, 0.3] if "unlit30" in features
+            color = str(rng.choice(COLORS, p=[0.5, 0.5, 0] if "faint" in features else [0.45, 0.45, 0.1] if "unlit10" in features
+                                   else [0.35, 0.35, 0.3] if "unlit30" in features
                                    else [0.4, 0.4, 0.2] if "balance" in features else [0.45, 0.45, 0.1]))
             seen, side = place_robot(canvas, str(rng.choice(TYPES)), color, exposure, rng, taken, plate_light, features, bars_look)
             plates += seen
@@ -980,6 +1000,15 @@ def make_image(i):
                           random_background(_shared["backgrounds"], rng))
     still = "shutter" in features and (camera == "low" or "faint" in features)
     img = (camera_noise(canvas, rng, features, still) * 255).round().astype(np.uint8)
+    if "readable" in features:                               # version 10: a dark smudge is not an unlit plate
+        grey = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        keep = []
+        for pl in plates:
+            if pl["color"] == "off" and plate_contrast(grey, pl["lightbar_tl_bl_br_tr"]) < READABLE_CONTRAST:
+                unlabelled.append(dict(pl, unreadable=True))
+            else:
+                keep.append(pl)
+        plates = keep
     name = f"{i:06d}"
     cv2.imwrite(str(out / "images" / f"{name}.jpg"), img,
                 [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(70, 96))])
@@ -1022,12 +1051,14 @@ def main():
                    default=["data/backgrounds/coco_val2017", "data/backgrounds/indoor67"])
     p.add_argument("--bg-split", choices=["all", "train", "val"], default="all",
                    help="keep training and validation images on different backgrounds")
-    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5", "v6", "v9"])
+    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5", "v6", "v9", "v10"])
     p.add_argument("--relabel", action="store_true", help="only rewrite the label files of --out")
     args = p.parse_args()
     if "v5" in args.features:
         args.features = VERSION_5
-    if "v9" in args.features:                               # version 8's set (v6 shutter lamps icons) + version 9
+    if "v10" in args.features:                              # version 9 - unlit30 + unlit10 readable
+        args.features = VERSION_10 + [f for f in ("faint", "black", "empty") if f in args.features]
+    elif "v9" in args.features:                               # version 8's set (v6 shutter lamps icons) + version 9
         args.features = VERSION_9 + [f for f in ("faint", "black", "empty") if f in args.features]
     elif "v6" in args.features:
         args.features = VERSION_6 + [f for f in ("faint", "black", "shutter", "lamps", "empty", "icons") if f in args.features]

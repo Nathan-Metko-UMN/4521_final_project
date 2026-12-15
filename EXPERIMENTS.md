@@ -1015,6 +1015,44 @@ Per run (AP / false alarms): v8 dev 0.925 / 5, dev_mixed 0.960 / 29; v8_seed1 0.
 0.963 / 20; v9 0.951 / 6, 0.981 / 39; v9_seed1 0.944 / 6, 0.970 / 42. Both versions lose about a
 third of their false alarms; version 9 still has about 15 more, nearly all in mixed_seen.
 
+## Version 10: fewer unlit plates, and only readable ones (plan approved 2026-12-15)
+
+**Why.** With the unlabelled plates left out, version 9's extra false alarms per run are: called
+"unlit" in empty dark areas +7, floor reflections +4.5, half-plate boxes on labelled plates +4.5,
+faces, lamps and screens +5 (some overlap). `tools/compare_unlit.py` puts synthetic and real
+(development) unlit plates side by side: every real unlit plate has a readable number or icon
+(contrast inside the label, grey 95th minus 5th percentile: median 84, none under 30; at 416 px the
+1st / 5th percentile is 28 / 34), but a quarter of the synthetic ones are featureless dark smudges
+(median 44, 25% under 30), and they are smaller (median 24 px against 49). Labelling smudges as
+plates teaches the model to call dark patches unlit plates. The user also set unlit plates as the
+lowest priority: an unlit robot is out of the match and only must not be shot.
+
+**What changes** (`--features v10`, everything else as version 9):
+1. `unlit30` removed; `unlit10`: unlit robots 10% (version 8: 20%, version 9: 30%).
+2. `readable`: unlit robots get more light (the sticker's level at least 0.2 instead of 0.12), and
+   after the image is finished an unlit plate with contrast under 30 inside its label is drawn but
+   not labelled. In a 300-image test, 12 of 52 unlit plates lost their label (mostly smudges, two
+   faded grey stickers), and unlit plates were 6.5% of the labelled plates.
+
+Data: synth10 (20,000 / 1,000, seeds 61 / 60), synth10_dark and synth10_black (2,000 / 200 each,
+`v10 faint` and `v10 faint black`, seeds 63 / 62 and 65 / 64), synth8_empty reused. Training as
+version 9: `tools/train_trial.py --version regular --models model1_aug --epochs 40 --patience 6
+--tilt 30 --workers 12`, runs v10 (seed 0) and v10_seed1 (seed 1).
+
+**Rule, written before training.** Scored as in "Unlabelled plates in the development footage"
+(`--unlabelled`, dev + dev_mixed, OURS, confidence 0.5, mean of two runs). Version 10 replaces
+version 8 only if all three hold:
+
+| Two runs, average | Version 8 | Needed |
+|---|---|---|
+| Average AP | 0.943 | at least 0.933 |
+| Real plates found | 89.5% | more than 89.5% |
+| Real false alarms | 32 | at most 32 |
+
+The list of unlabelled plates was made from the false alarms of versions 8 and 9 only, so any
+other unlabelled plate version 10 finds still counts against it: the test is, if anything, harder
+for version 10. If it fails, version 8 stays, and the model is frozen on 2026-12-16 either way.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
