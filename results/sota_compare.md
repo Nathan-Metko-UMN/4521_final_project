@@ -22,6 +22,8 @@ Footage: dev 106 images / 141 plates, dev_mixed 1242 images / 1425 plates, heldo
 | Tongji sp_vision_25 yolo11 | 0.950 | 0.977 | 0.938 | 0.978 | 0.987 | 0.974 |
 | Tongji sp_vision_25 yolov8 + tiny_resnet | 0.871 | 0.852 | 0.962 | 0.935 | 0.997 | 0.855 |
 | rm_auto_aim (classical + mlp) | 0.199 | 0.277 | 0.096 | 0.720 | 0.947 | 0.433 |
+| BIT armor-ulm (YOLO26-ULM) 640 | 0.857 | 0.916 | 0.918 | 0.975 | 1.000 | 0.938 |
+| BIT armor-ulm (YOLO26-ULM) 416 | 0.900 | 0.915 | 0.925 | 0.977 | 0.999 | 0.940 |
 
 ## Found / false alarms at confidence 0.5
 
@@ -36,6 +38,8 @@ Footage: dev 106 images / 141 plates, dev_mixed 1242 images / 1425 plates, heldo
 | Tongji sp_vision_25 yolo11 | 83.7% / 9 | 92.6% / 47 | 89.4% / 9 | 95.9% / 117 | 98.9% / 23 | 92.2% / 94 |
 | Tongji sp_vision_25 yolov8 + tiny_resnet | 85.8% / 10 | 81.3% / 81 | 97.9% / 10 | 91.9% / 91 | 99.3% / 9 | 82.6% / 82 |
 | rm_auto_aim (classical + mlp) | 19.9% / 0 | 27.8% / 3 | 9.6% / 0 | 72.0% / 5 | 94.7% / 0 | 43.3% / 5 |
+| BIT armor-ulm (YOLO26-ULM) 640 | 73.0% / 6 | 85.6% / 43 | 84.0% / 7 | 97.0% / 138 | 100.0% / 28 | 93.1% / 110 |
+| BIT armor-ulm (YOLO26-ULM) 416 | 80.1% / 11 | 84.5% / 62 | 86.2% / 8 | 96.4% / 142 | 99.4% / 11 | 92.6% / 131 |
 
 ## Found / false alarms at each repo's own threshold
 
@@ -61,6 +65,8 @@ Footage: dev 106 images / 141 plates, dev_mixed 1242 images / 1425 plates, heldo
 | Tongji sp_vision_25 yolo11 | 100.0% / 98.3% | 99.5% / 99.8% | 98.8% / 98.8% | 99.7% / 99.7% | 100.0% / 99.9% | 99.3% / 99.5% |
 | Tongji sp_vision_25 yolov8 + tiny_resnet | 99.2% / 84.3% | 99.2% / 79.1% | 100.0% / 82.6% | 99.4% / 92.6% | 100.0% / 100.0% | 98.5% / 81.4% |
 | rm_auto_aim (classical + mlp) | 100.0% / 100.0% | 97.7% / 99.5% | 88.9% / 100.0% | 99.8% / 100.0% | 100.0% / 100.0% | 99.2% / 100.0% |
+| BIT armor-ulm (YOLO26-ULM) 640 | 98.1% / 97.1% | 99.0% / 99.3% | 100.0% / 100.0% | 99.3% / 99.9% | 100.0% / 100.0% | 98.3% / 99.8% |
+| BIT armor-ulm (YOLO26-ULM) 416 | 98.2% / 93.8% | 98.8% / 96.9% | 100.0% / 97.5% | 99.4% / 99.6% | 100.0% / 99.9% | 98.6% / 99.3% |
 
 ## Input size and speed
 
@@ -75,6 +81,8 @@ Footage: dev 106 images / 141 plates, dev_mixed 1242 images / 1425 plates, heldo
 | Tongji sp_vision_25 yolo11 | 640 | CPU | 15.3 |
 | Tongji sp_vision_25 yolov8 + tiny_resnet | 416 | CPU | 13.4 |
 | rm_auto_aim (classical + mlp) | full image | CPU | 3.7 |
+| BIT armor-ulm (YOLO26-ULM) 640 | 640 | CPU | 54.6 |
+| BIT armor-ulm (YOLO26-ULM) 416 | 416 | CPU | 30.0 |
 
 GPU = RTX 4060 Ti (PyTorch, batch 1); CPU = OpenVINO on this PC's CPU, batch 1. A training job shared the GPU.
 

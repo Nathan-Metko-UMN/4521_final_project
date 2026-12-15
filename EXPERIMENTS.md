@@ -814,6 +814,7 @@ of the repos' code was run: their pre- and post-processing was read as text and 
 | Tongji yolo11 | same | `assets/yolo11.xml` | yolo11-pose, 640 input, 38 classes (colour x number x size) + 4 corners |
 | Tongji yolov8 | same | `assets/yolov8.xml` + `assets/tiny_resnet.onnx` | yolov8-pose, 416 input, blue/red only; number from a small classifier on a crop. Tongji's readme credits its networks to SZU RobotPilots and USTB Reborn (gaoxinstudent/RM-Armor-Detect, yolov8-pose) |
 | rm_auto_aim | chenjunnn/rm_auto_aim `f244d0e` | `armor_detector/model/mlp.onnx` | The classical baseline most teams start from: light-bar threshold + geometry, number by a small MLP. Default parameters (threshold 160) |
+| armor-ulm 640, 416 | zz17360039377-sys/armor-ulm (commit in `armor-ulm/COMMIT`, 6 stars, published 2026-11-09) | `weights/armor-ulm-640.onnx`, `armor-ulm-416.onnx` | BIT 追梦 (Beijing Institute of Technology), added 2026-12-15 at Nathan's request: YOLO26 with YOLO-ULM (CVPR 2026) blocks; box + 7 vehicle classes + red/blue/gray + 4 corners. Its readme says part of its data was labelled with SZU RobotPilots' weights. Decoded as its docs/output-decode.md says: centred gray letterbox, per-class NMS 0.5, then drop a box mostly inside a better one |
 
 Not tested: TUP-InfantryVision-2022 (YOLOX, OpenVINO) and SJTU CVRM2021 (ONNX). Both have weights, but
 they are from 2021-22, and the 2024-25 models above already cover their approach. SMBU PolarBear's
@@ -855,6 +856,8 @@ ours = mean of two seeds):
 | Tongji yolo11 | 0.950 / 83.7% / 9 | 0.977 / 92.6% / 47 | 0.938 / 89.4% / 9 | 0.987 / 98.9% / 23 | 0.974 / 92.2% / 94 | 15 CPU |
 | Tongji yolov8 | 0.871 / 85.8% / 10 | 0.852 / 81.3% / 81 | 0.962 / 97.9% / 10 | 0.997 / 99.3% / 9 | 0.855 / 82.6% / 82 | 13 CPU |
 | rm_auto_aim | 0.199 / 19.9% / 0 | 0.277 / 27.8% / 3 | 0.096 / 9.6% / 0 | 0.947 / 94.7% / 0 | 0.433 / 43.3% / 5 | 3.7 CPU |
+| armor-ulm 640 | 0.857 / 73.0% / 6 | 0.916 / 85.6% / 43 | 0.918 / 84.0% / 7 | 1.000 / 100.0% / 28 | 0.938 / 93.1% / 110 | 55 CPU |
+| armor-ulm 416 | 0.900 / 80.1% / 11 | 0.915 / 84.5% / 62 | 0.925 / 86.2% / 8 | 0.999 / 99.4% / 11 | 0.940 / 92.6% / 131 | 30 CPU |
 
 \* trained on these recordings (fine-tune split), not a test number.
 
@@ -874,6 +877,10 @@ ours = mean of two seeds):
   0.974).
 - Colour and number are nearly always right for every network once a plate is found (95-100%). The
   exception is Tongji yolov8's crop classifier, at 79-93% on numbers.
+- armor-ulm, the newest model here (November 2026), scores below SZU 0526 everywhere and below our v8
+  on dev, dev_mixed and mixed_new by AP. It is above v8 on gkd (0.918-0.925 against 0.878). Its 640
+  and 416 weights do about the same. It is the only external network that also marks gray (unlit) plates.
+  Its training data is unknown and newer than QDU may be, so QDU is not certainly unseen for it.
 - The classical rm_auto_aim almost never raises a false alarm but finds few plates with default
   settings: 94.7% on QDU, 10-44% elsewhere. A fixed brightness threshold of 160 does not suit most of
   this footage, and it cannot see unlit plates.

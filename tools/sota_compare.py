@@ -119,6 +119,61 @@ class YoloV5Armor:
         return quads[keep], score[keep], color, np.array([ours_type(int(n)) for n in num], int)
 
 
+class ArmorUlm:
+    """BIT 追梦 armor-ulm (YOLO26 + YOLO-ULM blocks), ONNX with dynamic H/W. Output (1, 26, anchors):
+    box cx cy w h, 7 vehicle probabilities (already sigmoid),
+    4 x (x, y, v) corners lt lb rb rt in input pixels, 3 colour logits (red, blue, gray).
+    Vehicle ids: 0 sentry, 1-4 numbers 1-4, 5 outpost, 6 base. Preprocessing: Ultralytics letterbox,
+    centred, gray 114, RGB, /255. Post-processing as its docs/output-decode.md suggests: per-class NMS
+    at IoU 0.5, then drop a box mostly inside a better one (inter / smaller area >= 0.6).
+    Source: README.md, docs/output-decode.md, docs/dataset-format.md (commit in armor-ulm/COMMIT)."""
+
+    def __init__(self, path, size):
+        self.net, self.size = compile_ov(path), size
+
+    def __call__(self, bgr):
+        h, w = bgr.shape[:2]
+        r = min(self.size / h, self.size / w)
+        nh, nw = round(h * r), round(w * r)
+        dh, dw = (self.size - nh) / 2, (self.size - nw) / 2
+        img = np.full((self.size, self.size, 3), 114, np.uint8)
+        top, left = round(dh - 0.1), round(dw - 0.1)                         # as Ultralytics LetterBox
+        img[top:top + nh, left:left + nw] = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        x = img[..., ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255
+        out = self.net(x)[0][0].T                                            # (anchors, 26)
+        cls = out[:, 4:11]
+        score, vid = cls.max(1), cls.argmax(1)
+        keep = score >= FLOOR
+        out, score, vid = out[keep], score[keep], vid[keep]
+        quads = out[:, 11:23].reshape(-1, 4, 3)[..., :2].copy()
+        quads[..., 0] = (quads[..., 0] - left) / r
+        quads[..., 1] = (quads[..., 1] - top) / r
+        b = out[:, :4]
+        xyxy = np.stack([(b[:, 0] - b[:, 2] / 2 - left) / r, (b[:, 1] - b[:, 3] / 2 - top) / r,
+                         (b[:, 0] + b[:, 2] / 2 - left) / r, (b[:, 1] + b[:, 3] / 2 - top) / r], 1)
+        if len(score):
+            boxes = [[float(a), float(c), float(e - a), float(d - c)] for a, c, e, d in xyxy]
+            idx = np.array(cv2.dnn.NMSBoxesBatched(boxes, score.tolist(), vid.tolist(), FLOOR, 0.5)).reshape(-1)
+            idx = idx[np.argsort(-score[idx])]
+            area = (xyxy[:, 2] - xyxy[:, 0]) * (xyxy[:, 3] - xyxy[:, 1])
+            kept = []
+            for i in idx:                                                    # containment suppression
+                ok = True
+                for j in kept:
+                    iw = min(xyxy[i, 2], xyxy[j, 2]) - max(xyxy[i, 0], xyxy[j, 0])
+                    ih = min(xyxy[i, 3], xyxy[j, 3]) - max(xyxy[i, 1], xyxy[j, 1])
+                    if iw > 0 and ih > 0 and iw * ih / max(min(area[i], area[j]), 1e-6) >= 0.6:
+                        ok = False
+                        break
+                if ok:
+                    kept.append(i)
+            idx = np.array(kept, int)
+        else:
+            idx = np.zeros(0, int)
+        color = np.array([1, 0, 2])[out[idx, 23:26].argmax(1)] if len(idx) else np.zeros(0, int)   # red, blue, gray -> ours
+        return quads[idx], score[idx], color, np.array([ours_type(int(v)) for v in vid[idx]], int)
+
+
 # sp_vision_25 tasks/auto_aim/armor.hpp: armor_properties (class id -> colour, name) for yolo11's 38 classes
 SP_COLOR = {"blue": 0, "red": 1, "extinguish": 2, "purple": 3}
 SP_PROPS = ([(c, n) for n in ("sentry", 1, 2, 3, 4, 5, "outpost") for c in ("blue", "red", "extinguish")]
@@ -297,6 +352,7 @@ class RmAutoAim:
 
 # ---------------------------------------------------------------------------------------------
 SP, RMCS, RMA = EXT / "sp_vision_25/assets", EXT / "rmcs_auto_aim_v2/models", EXT / "rm_auto_aim/armor_detector/model"
+ULM = EXT / "armor-ulm"           # weights/*.onnx only, from github.com/zz17360039377-sys/armor-ulm
 MODELS = {
     "v8": lambda: Ours("v8"), "v8_seed1": lambda: Ours("v8_seed1"),
     "ft_v8": lambda: Ours("ft_v8"), "ft_v8_seed1": lambda: Ours("ft_v8_seed1"),
@@ -307,6 +363,8 @@ MODELS = {
     "tongji_yolo11": lambda: UltralyticsPose(SP / "yolo11.xml", 640, 38),
     "tongji_yolov8": lambda: UltralyticsPose(SP / "yolov8.xml", 416, 2, classifier=SP / "tiny_resnet.onnx"),
     "rm_auto_aim": lambda: RmAutoAim(RMA / "mlp.onnx"),
+    "armor_ulm_640": lambda: ArmorUlm(ULM / "armor-ulm-640.onnx", 640),
+    "armor_ulm_416": lambda: ArmorUlm(ULM / "armor-ulm-416.onnx", 416),
 }
 # threshold each repo actually uses before passing a plate on (its config files)
 DEPLOYED = {"szu_0526": 0.7, "szu_0708": 0.7, "tongji_yolov5": 0.8, "tongji_yolo11": 0.8, "tongji_yolov8": 0.7,
@@ -352,6 +410,7 @@ INFO = {   # name -> (label in the table, input size, device)
     "tongji_yolov5": ("Tongji sp_vision_25 yolov5", "640", "CPU"), "tongji_yolo11": ("Tongji sp_vision_25 yolo11", "640", "CPU"),
     "tongji_yolov8": ("Tongji sp_vision_25 yolov8 + tiny_resnet", "416", "CPU"),
     "rm_auto_aim": ("rm_auto_aim (classical + mlp)", "full image", "CPU"),
+    "armor_ulm_640": ("BIT armor-ulm (YOLO26-ULM) 640", "640", "CPU"), "armor_ulm_416": ("BIT armor-ulm (YOLO26-ULM) 416", "416", "CPU"),
 }
 
 
