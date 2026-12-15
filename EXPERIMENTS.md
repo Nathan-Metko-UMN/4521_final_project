@@ -777,6 +777,99 @@ The final model is frozen on 2026-12-16 whatever happens.
 The first baseline scorings, earlier that day, came before `real_eval_log.csv` existed and
 are not in it.
 
+## Open-source RoboMaster detectors compared (2026-12-15)
+
+**Question.** How do the best open-source armor detectors from Chinese university teams do on our real
+test frames, scored exactly like our models? This is a side comparison. It changes nothing in the
+generator or the rules.
+
+**Models tested.** All weights were downloaded into `data/external_models/<repo>/` (git-ignored). None
+of the repos' code was run: their pre- and post-processing was read as text and rewritten in
+`tools/sota_compare.py`. Only their ONNX / OpenVINO IR files were loaded, with OpenVINO 2026.5 on the CPU.
+
+| Name in tables | Repo, commit | Weight file | What it is |
+|---|---|---|---|
+| SZU 0526, SZU 0708 | Alliance-Algorithm/rmcs_auto_aim_v2 `4f43409` | `models/shenzhen-0526.onnx`, `shenzhen-0708.onnx` | Shenzhen University RobotPilots RM2024 model (yolov5 with 4 corners, 640 input): corners + colour (blue/red/dark/purple) + number (sentry, 1-5, outpost, base x2) |
+| Tongji yolov5 | TongjiSuperPower/sp_vision_25 `bd9f5e7` (769 stars) | `assets/yolov5.xml` | Tongji's default detector. Same format as SZU, and its detections almost match SZU 0708: most likely the same weights in FP16 |
+| Tongji yolo11 | same | `assets/yolo11.xml` | yolo11-pose, 640 input, 38 classes (colour x number x size) + 4 corners |
+| Tongji yolov8 | same | `assets/yolov8.xml` + `assets/tiny_resnet.onnx` | yolov8-pose, 416 input, blue/red only; number from a small classifier on a crop. Tongji's readme credits its networks to SZU RobotPilots and USTB Reborn (gaoxinstudent/RM-Armor-Detect, yolov8-pose) |
+| rm_auto_aim | chenjunnn/rm_auto_aim `f244d0e` | `armor_detector/model/mlp.onnx` | The classical baseline most teams start from: light-bar threshold + geometry, number by a small MLP. Default parameters (threshold 160) |
+
+Not tested: TUP-InfantryVision-2022 (YOLOX, OpenVINO) and SJTU CVRM2021 (ONNX). Both have weights, but
+they are from 2021-22, and the 2024-25 models above already cover their approach. SMBU PolarBear's
+`armor_detector_openvino` only holds Git LFS pointers. USTB's `best.pt` is a pickled PyTorch file from an
+unknown source and was not loaded.
+
+**What they were trained on.** No repo says. All were trained on real footage from their teams. The
+datasets are not public, so it is **unknown whether they include our test frames.** TAber, GKD and
+mixed_armor are public collections that RoboMaster teams pass around, so overlap is possible, and a
+high score on dev, dev_mixed, gkd or mixed_new may partly be training data. QDU (2026) is newer than
+every model (the newest weights date from early 2025 to March 2026), so it is the cleanest test here too.
+Two more ties to these models:
+- QDU labels were made by a model (unnamed), and mixed_armor corners were checked against "4 independent
+  models" (unnamed). They may be among these detectors, which would flatter them.
+- The labels mark light-bar ends, the same convention these models use.
+
+**How they were run.** Each repo's own preprocessing: aspect-preserving resize, image pasted at the
+top-left of a black square, RGB, /255. Each repo's own decoding: sigmoid objectness (yolov5) or best
+class score (yolo11/yolov8), NMS at IoU 0.3. Detections were kept down to score 0.02, as for our models,
+and mapped back to original pixels. Scoring was done with `E.match_frame` / `E.summarise` on the "OURS"
+images in original pixels. Box IoU does not change under the letterbox scale and shift. **Check:** v8 run
+this way gives exactly the numbers in `results/finetune_real.md` (qdu 1.000 / 99.9% / 10, mixed_new
+0.967 / 90.0% / 36, gkd 0.881 / 78.7% / 7). Classes were mapped as follows:
+- colour: blue → blue, red → red, dark → unlit
+- number: sentry → sentry, 1 → 1, 3 → 3, everything else → a type that never matches
+
+A box on one of our plates counts as found whatever its class.
+
+**Results** (full tables in `results/sota_compare.md`; AP / found / false alarms at confidence 0.5;
+ours = mean of two seeds):
+
+| Model | dev | dev_mixed | heldout (gkd) | blind: qdu | blind: mixed_new | ms/frame |
+|---|---|---|---|---|---|---|
+| ours v8 | 0.918 / 83.0% / 11 | 0.959 / 90.1% / 40.5 | 0.878 / 76.1% / 5.5 | 1.000 / 99.9% / 11 | 0.967 / 89.8% / 38 | 5.7 GPU |
+| ours ft_v8 | 0.973 / 95.7% / 9.5* | 0.997 / 97.8% / 26* | 0.955 / 93.6% / 7 | 1.000 / 100.0% / 4 | 0.987 / 96.5% / 37.5 | 5.7 GPU |
+| ours real_only | 0.968 / 89.7% / 9.5* | 0.990 / 97.1% / 33.5* | 0.932 / 86.2% / 3.5 | 0.999 / 98.7% / 25.5 | 0.956 / 88.8% / 47.5 | 6.0 GPU |
+| SZU 0526 | 0.956 / 94.3% / 11 | 0.983 / 98.7% / 139 | 0.974 / 96.8% / 8 | 1.000 / 99.7% / 4 | 0.982 / 99.1% / 126 | 46 CPU |
+| SZU 0708 (= Tongji yolov5) | 0.915 / 83.0% / 12 | 0.975 / 94.5% / 91 | 0.942 / 88.3% / 6 | 0.999 / 99.6% / 16 | 0.980 / 96.1% / 65 | 23 CPU |
+| Tongji yolo11 | 0.950 / 83.7% / 9 | 0.977 / 92.6% / 47 | 0.938 / 89.4% / 9 | 0.987 / 98.9% / 23 | 0.974 / 92.2% / 94 | 15 CPU |
+| Tongji yolov8 | 0.871 / 85.8% / 10 | 0.852 / 81.3% / 81 | 0.962 / 97.9% / 10 | 0.997 / 99.3% / 9 | 0.855 / 82.6% / 82 | 13 CPU |
+| rm_auto_aim | 0.199 / 19.9% / 0 | 0.277 / 27.8% / 3 | 0.096 / 9.6% / 0 | 0.947 / 94.7% / 0 | 0.433 / 43.3% / 5 | 3.7 CPU |
+
+\* trained on these recordings (fine-tune split), not a test number.
+
+**What it shows.**
+- The best open-source network, SZU 0526, finds more plates than our synthetic v8 everywhere:
+  - mixed_new: 99.1% against 89.8%
+  - gkd: 96.8% against 76.1%
+  - dev: 94.3% against 83.0%
+
+  It also has 2 to 3 times the false alarms on the mixed footage (126 against 38 on mixed_new). By AP
+  it is ahead of v8 on dev, dev_mixed, gkd and mixed_new, and the same on QDU (both 1.000).
+- Our synthetic-only v8 is level with the 2024-25 networks on QDU, and close to SZU 0708, Tongji yolov5
+  and yolo11 on mixed_new (AP 0.967 against 0.974-0.980). Its 416 input runs 3-8 times faster than
+  their CPU timings, but GPU and CPU are not a fair speed comparison.
+- ft_v8 (synthetic + a little real footage) matches or beats every external model on QDU and
+  mixed_new by AP, with far fewer false alarms than SZU 0526. It trails SZU 0526 on gkd (0.955 against
+  0.974).
+- Colour and number are nearly always right for every network once a plate is found (95-100%). The
+  exception is Tongji yolov8's crop classifier, at 79-93% on numbers.
+- The classical rm_auto_aim almost never raises a false alarm but finds few plates with default
+  settings: 94.7% on QDU, 10-44% elsewhere. A fixed brightness threshold of 160 does not suit most of
+  this footage, and it cannot see unlit plates.
+- At each repo's own working threshold (0.7 or 0.8), found drops (by 1 point on QDU, up to 20 on dev)
+  and false alarms roughly halve. Tongji yolo11 at 0.8 finds only 70% on QDU, because its scores run lower.
+
+**Caveats.**
+- Unknown training data: a high external score on public footage may be memory, not skill.
+- Almost every false alarm of every model is far from any labelled plate. On mixed_new about half of
+  the external false alarms are boxes that 2 or more other external models also mark (SZU 0708 and
+  Tongji yolov5 count twice there), so some may be plates the labels missed. No frames were looked at
+  to check.
+- Their timings are OpenVINO on the CPU (their usual target is an Intel NUC); ours are PyTorch on the
+  RTX 4060 Ti while another training job used it.
+- QDU labels came from an unnamed model, so QDU may favour whichever detector made them.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
