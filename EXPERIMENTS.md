@@ -563,6 +563,40 @@ Videos with version 8's boxes drawn on, for the two with our plates (`detections
 1,684). Made with `python detect.py <video> --no-show`, after copying `装甲板.mp4` to the plain name
 `shenzhen_plates.mp4`, because OpenCV cannot open Chinese file names on Windows.
 
+## Fine-tuning on real footage (2026-12-14)
+
+**Question.** How much does a little real footage add to the synthetic model? This is a side
+test. The project's result stays "synthetic only"; `detect.py` keeps using version 8.
+
+**Plan, written before training.**
+
+- **Real training images:** development footage only (`tools/finetune_real.py make`, in
+  `data/real/finetune/`, git-ignored), only images where every plate is a sentry, 1 or 3 with a known
+  colour (the loss cannot skip ignored plates).
+  - Whole recordings are split:
+    - train: taber_outside1, taber_inside1, mixed_seen seq0002, **1,084 images**
+    - val, which only chooses the epoch: taber_inside2, mixed_seen seq0006 + seq0037, **178 images**
+  - mixed_seen holds frames copied from GKD and mixed_new: 85 development images that look like any
+    test image (thumbnail correlation 0.8 or more) are left out.
+- **Three models, two runs each:**
+
+  | Run | Starts from | Trained on | Settings |
+  |---|---|---|---|
+  | `v8` | random | synthetic version 8 | as before, not retrained |
+  | `ft_v8`, `ft_v8_seed1` | `v8`, `v8_seed1` | real train set | lr 0.0003, up to 30 epochs, stop after 8 without a better val loss |
+  | `real_only`, `real_only_seed1` | random | real train set | lr 0.001, up to 80 epochs, stop after 15 |
+
+  All use Model 1 Aug's random colour/zoom/tilt changes (tilt 30), as version 8 did. `real_only` is
+  the control: without it, a gain could not be credited to the synthetic start.
+- **Test footage, never trained on:**
+  - QDU, three recordings by another team: **the cleanest test**
+  - mixed_new: same collection as mixed_seen
+  - GKD: training holds other frames of the same recordings, so it flatters the real-trained models
+- **Metrics:** as everywhere, only images where every labelled plate is ours: AP, found, and false
+  alarms at confidence 0.5 (`tools/finetune_real.py score`, writes `results/finetune_real.md`).
+- **No changes after seeing the test scores:** settings, split and footage are fixed above. These
+  runs do not count toward the main result.
+
 
 | Commit | What |
 |---|---|
