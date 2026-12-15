@@ -502,6 +502,27 @@ Checked with version 7 before any scoring: then 73% of the overlapping pairs rea
 without it). Their boxes are about 1.6 times the light-bar height, shorter than the whole plate,
 but the ratio was not fitted to them. HBUT scores are therefore a bit low for every model alike.
 
+**Result** (average of two runs; per run in `results/all_real.md`):
+
+| Footage | Images | Plates | v7 AP | v8 AP | v7 found | v8 found | v7 false alarms | v8 false alarms |
+|---|---|---|---|---|---|---|---|---|
+| dev (choices) | 106 | 141 | 0.929 | 0.918 | 90.1% | 83.0% | 16 | 11 |
+| dev_mixed (choices) | 1,242 | 1,425 | 0.955 | 0.960 | 90.9% | 90.1% | 89 | 41 |
+| heldout | 75 | 94 | 0.869 | 0.878 | 79.3% | 76.1% | 9 | 6 |
+| **blind** | 1,907 | 3,196 | **0.988** | **0.988** | 96.7% | 95.4% | 72 | 49 |
+| **HBUT** (new) | 1,455 | 3,755 | **0.398** | **0.416** | 38.1% | 34.6% | 364 | 266 |
+
+On blind, the cleanest footage, both versions reach 0.988 and version 8 has a third fewer false
+alarms. The blind QDU labels were made by a model, which may make them easier than hand labels.
+
+HBUT is far lower, for two reasons found afterwards (`v8`, scratch check, not used for any choice):
+- **Its plates are tiny.** The images are 640 px; at our 416 px input, 47% of its plates are under
+  12 px wide and 97% under 20 px. Under 12 px version 8 finds 13%, at 12 to 20 px 55%.
+- **Box labels.** Of version 8's 291 false alarms (first run), 270 sit on a labelled plate but
+  overlap its box by less than IoU 0.5, so they count as a false alarm and a miss at once. Only 21
+  are away from any labelled plate.
+So HBUT mostly measures small, far plates, where the 416 px input is the limit.
+
 ## Timeline (2026-12-13)
 
 | Commit | What |
