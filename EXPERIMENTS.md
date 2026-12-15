@@ -460,6 +460,30 @@ real arena has no shiny floor.
 
 The icon test paints plates over itself; it does not use the generator's option.
 
+**Result: accepted.** `detect.py` now uses `runs/v8` by default. Both runs trained 40 epochs.
+
+| Two runs, average | Version 7 | Version 8 | Needed |
+|---|---|---|---|
+| Real footage, average AP | 0.942 | **0.939** (0.938, 0.939) | at least 0.922 |
+| Real false alarms (confidence 0.5) | 104 | **52** (53, 50) | at most 90 |
+| Plates still found with the icon painted over | 36.6% | **0.4%** | at most 18% |
+
+Also measured, no rule:
+
+| Two runs, average | Version 7 | Version 8 |
+|---|---|---|
+| Real plates found | 90.9% | 89.5% |
+| Real plates tilted more than 20 degrees, found | 85.0% | 84.0% |
+| Red plates called blue (of 620) | 10 | 20 |
+| Very dark synthetic images, AP | 0.974 | 0.956 |
+| Very dark synthetic images, found | 96% | 92% |
+| False alarms on 2,000 plate-free synthetic images | 70 | 24 |
+
+Half the false alarms, and two lights without our icon are no longer taken for a plate. The price:
+in very dark images, where the icon can hardly be seen, a few more plates are missed. Of the 53
+false alarms of the first run, about 20 are real plates nobody labelled and about 13 are floor
+reflections (`tools/false_alarms.py v8`, sorted by eye).
+
 ## Every real image (2026-12-14)
 
 Version 7 and version 8 (two runs each) are scored on all the real footage we have, with

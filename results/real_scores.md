@@ -10,7 +10,9 @@ confidence 0.5. Best first. Development footage: it guided choices, so it is not
 | Model 1 Aug | version 7, second seed | 0.937 | 0.955 | **0.946** | 1425 of 1566 | 102 | 12 of 620 |
 | Model 1 Aug | version 7 + 20 epochs at lr 0.0003, second seed (MSI) | 0.934 | 0.954 | **0.944** | 1421 of 1566 | 100 | 17 of 620 |
 | Model 1 Aug | version 6, 40 epochs, second seed (MSI) | 0.942 | 0.946 | **0.944** | 1408 of 1566 | 133 | 28 of 620 |
+| Model 1 Aug | version 8, second seed | 0.918 | 0.961 | **0.939** | 1395 of 1566 | 50 | 16 of 620 |
 | Model 1 Aug | version 6, 40 epochs (MSI) | 0.935 | 0.941 | **0.938** | 1396 of 1566 | 102 | 26 of 620 |
+| Model 1 Aug | version 8: other icons, lamps, plate-free images | 0.917 | 0.958 | **0.938** | 1407 of 1566 | 53 | 24 of 620 |
 | Model 1 Aug | version 7: tilt, very dark images, 40 epochs | 0.920 | 0.955 | **0.937** | 1420 of 1566 | 107 | 8 of 620 |
 | Model 1 Large Aug | version 7 images (MSI) | 0.906 | 0.967 | **0.937** | 1440 of 1566 | 93 | 30 of 620 |
 | Model 1 Aug | version 7 + 20 epochs at lr 0.0003 (MSI) | 0.913 | 0.957 | **0.935** | 1416 of 1566 | 94 | 13 of 620 |

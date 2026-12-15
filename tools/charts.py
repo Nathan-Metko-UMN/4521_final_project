@@ -39,7 +39,7 @@ def jobs():
     """(run, model, footage) for every finished run and the footage it was scored on."""
     out = []
     for run, _, data in VERSIONS + [(f"ablation/{r}", "", "") for r, _ in ABLATION] + [(r, "", "") for r in ("v6_seed1", "v7", "v7_seed1", "v6_long", "v6_long_seed1", "v7_more_lr0.0003", "v7_more_lr0.0003_seed1",
-            "v7_large", "v7_large_seed1", "v7_model2", "v7_model2_seed1")]:
+            "v7_large", "v7_large_seed1", "v7_model2", "v7_model2_seed1", "v8", "v8_seed1")]:
         for m in MODELS:
             if (ROOT / "runs" / run / f"{m}_results.json").exists():           # written when training is finished
                 out += [(run, m, s) for s in ("dev", "dev_mixed")]
@@ -144,7 +144,8 @@ def table(counts):
         ("v6_long", "version 6, 40 epochs (MSI)"), ("v6_long_seed1", "version 6, 40 epochs, second seed (MSI)"),
         ("v7_more_lr0.0003", "version 7 + 20 epochs at lr 0.0003 (MSI)"), ("v7_more_lr0.0003_seed1", "version 7 + 20 epochs at lr 0.0003, second seed (MSI)"),
         ("v7_large", "version 7 images (MSI)"), ("v7_large_seed1", "version 7 images, second seed (MSI)"),
-        ("v7_model2", "version 7 images (MSI)"), ("v7_model2_seed1", "version 7 images, second seed (MSI)")]
+        ("v7_model2", "version 7 images (MSI)"), ("v7_model2_seed1", "version 7 images, second seed (MSI)"),
+        ("v8", "version 8: other icons, lamps, plate-free images"), ("v8_seed1", "version 8, second seed")]
     names += [(f"ablation/{r}", f"version 3, {n}") for r, n in ABLATION] + [(r, n.replace("\n", " ")) for r, n in YOLO]
     for run, name in names:
         for m in (*MODELS, "yolo"):
