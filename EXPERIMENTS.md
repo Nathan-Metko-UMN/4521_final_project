@@ -758,6 +758,26 @@ confidence 0.5). Version 9 replaces version 8 only if all three hold:
 
 The final model is frozen on 2026-12-16 whatever happens.
 
+**Result (2026-12-15): rejected; version 8 stays.** Data: synth9 (20,000 / 1,000, seeds 51 / 50),
+synth9_dark and synth9_black (2,000 / 200 each, seeds 53 / 52 and 55 / 54), synth8_empty reused.
+Two runs, trained locally (about 143 minutes each, all 40 epochs). The first attempt was killed at
+epoch 6 when the session that started it closed (logs `runs/logs/train_v9*_killed.log`); both
+runs were restarted from scratch with the same settings. Mean of the two runs, dev + dev_mixed,
+OURS, confidence 0.5:
+
+| Measure | Version 8 | Version 9 | Needed | |
+|---|---|---|---|---|
+| Average AP | 0.939 | 0.957 | at least 0.93 | passes |
+| Real plates found | 89.5% | 92.4% | more than 89.5% | passes |
+| Real false alarms | 51.5 | 72 | at most 52 | **fails** |
+
+Version 9 is better on AP and finds more plates, but raises about 40% more false alarms, so by
+the rule it does not replace version 8. It was not scored on the test footage.
+
+Larger input for version 9, as decided in "Larger input at test time": at 640 it has AP 0.954,
+finds 96.3% of plates, with 118 false alarms. More false alarms than at 416, so it fails that
+rule too.
+
 
 | Commit | What |
 |---|---|
