@@ -558,6 +558,11 @@ Seen on the sheets: version 8 finds the sentry, 3 and 1 in the first two. But on
 videos it calls the 2 plates "3" or "sentry" in more than half the frames, and the ShanghaiTech 4 a
 "3" in about a third: when the number cannot be read in the dark, it still picks one of ours.
 
+Videos with version 8's boxes drawn on, for the two with our plates (`detections/`, git-ignored):
+`tongji_demo_detected.mp4` (boxes in 544 of 687 frames) and `shenzhen_plates_detected.mp4` (1,567 of
+1,684). Made with `python detect.py <video> --no-show`, after copying `装甲板.mp4` to the plain name
+`shenzhen_plates.mp4`, because OpenCV cannot open Chinese file names on Windows.
+
 
 | Commit | What |
 |---|---|
