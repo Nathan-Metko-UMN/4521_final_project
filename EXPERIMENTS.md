@@ -367,6 +367,33 @@ loss, averaged over both models (version 7 ended at 1.295 and 1.294 on the same 
 footage is scored only for that rate. It replaces version 7 only if the real average AP of the two
 is at least 0.952 (0.942 + 0.01).
 
+**Result: not accepted.** Version 7 stays the default.
+
+Best synthetic validation loss (lower is better):
+
+| Learning rate | Run 1 | Run 2 (seed 1) | Average |
+|---|---|---|---|
+| 0.0001 | 1.271 | 1.252 | 1.262 |
+| **0.0003 (chosen)** | 1.245 | 1.225 | **1.235** |
+| 0.001 | 1.259 | 1.223 | 1.241 |
+| (version 7 at epoch 40) | 1.295 | 1.294 | 1.295 |
+
+All six were still improving slightly at the last epoch. Only 0.0003 was scored on real footage:
+
+| Two runs, average | Version 7 | Version 7 + 20 epochs at 0.0003 | Needed |
+|---|---|---|---|
+| Real footage, average AP | 0.942 | **0.941** (0.935, 0.944) | at least 0.952 |
+| Real plates found | 90.9% | 90.7% | |
+| False alarms on real footage | 104 | 97 (94, 100) | |
+| Real plates tilted more than 20 degrees, found | 85.0% | 85.4% | |
+| Very dark synthetic images, AP | 0.974 | 0.974 | |
+| Icon painted over, still found | 37% | 39% | |
+| False alarms on 2,000 plate-free synthetic images | 70 | 65 | |
+
+The synthetic loss went down by another 0.06, but the real score did not move. More training on
+the same images now only makes the model better at the synthetic images, not at real footage. The
+next gains have to come from the images themselves (version 8, then version 9).
+
 ## Version 8: plates without our icons, lamps, plate-free images (2026-12-14)
 
 Same network and training as version 7. The images change:
