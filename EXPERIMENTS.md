@@ -637,6 +637,46 @@ The two runs of each model agree closely, except the real-only false alarms on Q
    collection as the training images, though from other sequences, with images that look like test
    frames removed.
 
+## What version 8 misses on development footage (2026-12-15, to plan version 9)
+
+`tools/missed_plates.py`: every plate v8 (first run) gives 0.5 or less, on development footage only
+(1,566 plates). The sheets are `figures/examples/missed_v8_*.jpg` (real frames, never commit). Each
+plate also shows what the fine-tuned model does with it. That model trained on most of these images,
+so only the 178 validation images are a fair comparison. There, v8 missed 9 plates and the
+fine-tuned model found 6 of them: too few to learn from. The misses themselves are the useful part.
+
+**159 missed (10.2%).** Share of plates missed:
+
+| | | Missed |
+|---|---|---|
+| Width | under 12 px | 42% |
+| | 12–20 px | 20% |
+| | 20 px and wider | 3–7% |
+| Tilt in the picture | more than 35 degrees | 32% |
+| | less than 35 degrees | 6–10% |
+| Light bars | dim or off (brightest part under 100 of 255) | 22% |
+| | brighter | 8–11% |
+| Colour | unlit plates | 19% (41 of 218) |
+| | red | 9% |
+| | blue | 8% |
+
+**v8 is unsure, not blind.** For 138 of the 159 it puts a box in the right place with the right
+number, just below 0.5 (57 between 0.3 and 0.5). Only 21 get no box at all.
+
+Seen on the sheets:
+1. **Small, far plates** (8–15 px), mostly in dark rooms with bright lights nearby. Half of all
+   misses. At 416 px input, partly a resolution limit.
+2. **One unlit robot seen from the front**, about 25 near-identical frames of one recording. It has
+   its own red tail light just below the plate and a light strip above it.
+3. **Plates seen at a steep angle from above**: robots photographed from a raised camera or turning
+   on a slope, the plate leaning 30–65 degrees in the picture. Our renders only look down by at most
+   15 degrees.
+4. A few in very bright scenes with white floors, and some plates partly behind objects.
+
+**For version 9.** Points 2 and 3 are what whole dummy robots give naturally: the robot's own lights
+next to its plates, unlit robots, and robot bodies that can be seen from above and lean as a whole.
+Point 1 is not a generator problem. This uses development footage only, which our rules allow.
+
 
 | Commit | What |
 |---|---|
