@@ -815,17 +815,23 @@ of the repos' code was run: their pre- and post-processing was read as text and 
 | Tongji yolov8 | same | `assets/yolov8.xml` + `assets/tiny_resnet.onnx` | yolov8-pose, 416 input, blue/red only; number from a small classifier on a crop. Tongji's readme credits its networks to SZU RobotPilots and USTB Reborn (gaoxinstudent/RM-Armor-Detect, yolov8-pose) |
 | rm_auto_aim | chenjunnn/rm_auto_aim `f244d0e` | `armor_detector/model/mlp.onnx` | The classical baseline most teams start from: light-bar threshold + geometry, number by a small MLP. Default parameters (threshold 160) |
 | armor-ulm 640, 416 | zz17360039377-sys/armor-ulm (commit in `armor-ulm/COMMIT`, 6 stars, published 2026-11-09) | `weights/armor-ulm-640.onnx`, `armor-ulm-416.onnx` | BIT 追梦 (Beijing Institute of Technology), added 2026-12-15 at Nathan's request: YOLO26 with YOLO-ULM (CVPR 2026) blocks; box + 7 vehicle classes + red/blue/gray + 4 corners. Its readme says part of its data was labelled with SZU RobotPilots' weights. Decoded as its docs/output-decode.md says: centred gray letterbox, per-class NMS 0.5, then drop a box mostly inside a better one |
+| SZU 2026 v8n, v5n | SZURPVision/26_NNDeployment_Lib_and_Detection_Models `ccb5dfe` (2026-08-31, MIT) | `所有模型/onnx/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx`; `所有模型/openvino/Infantry-v5n-fp16-20250725/Infantry-v5n-Release-20260725.xml` | Shenzhen RobotPilots' 2026 release, successors of SZU 0526. v8n (trained 2026-07-26, about 18k images by its name): yolov8-pose, 640x480 input (made for 1440x1080 cameras), channels-first 21 x 6300 = colour (blue/red/white/purple) + 9 numbers + 4 corners, score = best number score. v5n (2025-07-25): same 25200 x 22 rows as SZU 0526. Its detections are close to SZU 0526 but not the same. Both: centred letterbox, grey 124, RGB /255; purple dropped, NMS 0.2 on the corners' box, plates with a corner outside the image dropped; own threshold 0.5 (`detect.json`) |
+| AT_NN coord / c2psa, 768x576 and 640 | PraySky1337/AT_NN_Detector `d7ceb26` (2026-06-12, AGPL) | `common/praysky_coord_noe2e_0331_{576x768,640x640}.onnx`, `praysky_c2psa_e2e_0228_{576x768,640x640}.onnx` | Actor&Thinker (Hebei University of Science and Technology), YOLO26n-pose, about 23,000 images; its credits thank NWPU WMJ and UPC RPS for datasets. Trained 2026-02-28 (c2psa) and 2026-03-31 (coord). NMS / TopK is inside the model: 30 rows of box, score, class (size x number, 12 classes), colour (blue/red/gray/purple), 4 corners. Centred letterbox, grey 114, RGB /255. The repo's own NPU deployment runs coord at 768x576; `preview.py` runs all four at threshold 0.25. All four were run (they are cheap) |
+| ShanghaiTech SKD250526 | Astra-Whale/SHtech_auto_aim branch public-release-2026 `e0914de` (2026-09-07) | `asset/models/SKD250526.onnx` | ShanghaiTech's main AX650 model, 2025-05-26 by its name. Plain resize (no letterbox) to 640x512, RGB /255. 6720 x 21 rows: corners as grid offsets (decoded as their AXCL backend: raw x 2 x stride + cell corner), score, 8 numbers, red/blue (no unlit class), 2 sizes. Top 128, then a box is dropped if it overlaps a kept one at all. Own threshold 0.1. The repo has no label table; numbers read as 0 outpost, 1-5, 6 base, 7 sentry from its tracker code (see `tools/sota_compare.py`) |
+| TUP opt-1208, opt-0527 | WUST-RM/awakening `7a0c4ba` (2026-07-21) | `model/opt-1208-001.onnx`, `model/opt-0527-001.onnx` | Both are TUP (Shenyang Aerospace University) YOLOX models that awakening ships. opt-0527-001 is byte-identical to TUP-InfantryVision-2022's file (May 2022); opt-1208-001 is TUP's 2023-season model (first in TUP-Vision-2023-Based on 2022-12-27). Decoded as awakening's `armor_infer.cpp` (Mode TUP): 416 centred letterbox, grey 114, BGR 0-255; 3549 x 21 = corner grid offsets, score, colour (blue/red/purple/none), 8 numbers; top 128, NMS 0.35 with corner averaging. awakening's own threshold 0.2. Its extra MLP number check and brightness colour check are not reproduced |
 
-Not tested: TUP-InfantryVision-2022 (YOLOX, OpenVINO) and SJTU CVRM2021 (ONNX). Both have weights, but
-they are from 2021-22, and the 2024-25 models above already cover their approach. SMBU PolarBear's
-`armor_detector_openvino` only holds Git LFS pointers. USTB's `best.pt` is a pickled PyTorch file from an
-unknown source and was not loaded.
+Not tested: SJTU CVRM2021 (ONNX, 2021). SMBU PolarBear's `armor_detector_openvino` only holds Git LFS
+pointers. USTB's `best.pt` is a pickled PyTorch file from an unknown source and was not loaded. awakening's
+`0526.onnx`, `0708.onnx` and praysky files are byte-identical (same git blob) to rmcs' SZU 0526 / 0708
+and AT_NN's files, so they were not re-run; its radar models (Horizon BPU) and rune models were skipped.
+SHtech's `SZU0526_fp32input_512x640_nopre_fixoutput.onnx` is a re-export of SZU 0526 and was skipped.
 
 **What they were trained on.** No repo says. All were trained on real footage from their teams. The
 datasets are not public, so it is **unknown whether they include our test frames.** TAber, GKD and
 mixed_armor are public collections that RoboMaster teams pass around, so overlap is possible, and a
 high score on dev, dev_mixed, gkd or mixed_new may partly be training data. QDU (2026) is newer than
-every model (the newest weights date from early 2025 to March 2026), so it is the cleanest test here too.
+the 2021-2025 weights, so for those it is the cleanest test here too. It may not be for the 2026 weights:
+SZU 2026 v8n (July 2026), AT_NN (February-March 2026) and armor-ulm (November 2026) could postdate it.
 Two more ties to these models:
 - QDU labels were made by a model (unnamed), and mixed_armor corners were checked against "4 independent
   models" (unnamed). They may be among these detectors, which would flatter them.
@@ -833,7 +839,8 @@ Two more ties to these models:
 
 **How they were run.** Each repo's own preprocessing: aspect-preserving resize, image pasted at the
 top-left of a black square, RGB, /255. Each repo's own decoding: sigmoid objectness (yolov5) or best
-class score (yolo11/yolov8), NMS at IoU 0.3. Detections were kept down to score 0.02, as for our models,
+class score (yolo11/yolov8), NMS at IoU 0.3. (These are the SZU 2024-25, Tongji and rm_auto_aim steps;
+the later models' own steps are in the table above.) Detections were kept down to score 0.02, as for our models,
 and mapped back to original pixels. Scoring was done with `E.match_frame` / `E.summarise` on the "OURS"
 images in original pixels. Box IoU does not change under the letterbox scale and shift. **Check:** v8 run
 this way gives exactly the numbers in `results/finetune_real.md` (qdu 1.000 / 99.9% / 10, mixed_new
@@ -858,6 +865,15 @@ ours = mean of two seeds):
 | rm_auto_aim | 0.199 / 19.9% / 0 | 0.277 / 27.8% / 3 | 0.096 / 9.6% / 0 | 0.947 / 94.7% / 0 | 0.433 / 43.3% / 5 | 3.7 CPU |
 | armor-ulm 640 | 0.857 / 73.0% / 6 | 0.916 / 85.6% / 43 | 0.918 / 84.0% / 7 | 1.000 / 100.0% / 28 | 0.938 / 93.1% / 110 | 55 CPU |
 | armor-ulm 416 | 0.900 / 80.1% / 11 | 0.915 / 84.5% / 62 | 0.925 / 86.2% / 8 | 0.999 / 99.4% / 11 | 0.940 / 92.6% / 131 | 30 CPU |
+| SZU 2026 v8n | 0.953 / 95.7% / 21 | 0.972 / 95.8% / 90 | 0.978 / 98.9% / 12 | 1.000 / 100.0% / 7 | 0.969 / 97.6% / 154 | 38 CPU |
+| SZU 2026 v5n | 0.954 / 91.5% / 9 | 0.981 / 97.9% / 70 | 0.974 / 98.9% / 11 | 1.000 / 99.6% / 1 | 0.979 / 98.0% / 110 | 32 CPU |
+| AT_NN coord 768x576 | 0.955 / 91.5% / 9 | 0.958 / 94.2% / 52 | 0.962 / 100.0% / 12 | 1.000 / 100.0% / 0 | 0.949 / 94.5% / 77 | 42 CPU |
+| AT_NN coord 640 | 0.957 / 92.2% / 7 | 0.964 / 94.6% / 47 | 0.968 / 98.9% / 9 | 1.000 / 100.0% / 0 | 0.957 / 94.3% / 74 | 39 CPU |
+| AT_NN c2psa 768x576 | 0.964 / 89.4% / 8 | 0.965 / 91.0% / 57 | 0.963 / 95.7% / 13 | 1.000 / 99.8% / 4 | 0.957 / 93.3% / 82 | 38 CPU |
+| AT_NN c2psa 640 | 0.958 / 90.8% / 14 | 0.966 / 91.3% / 56 | 0.964 / 97.9% / 10 | 1.000 / 99.3% / 3 | 0.960 / 92.1% / 71 | 35 CPU |
+| SHtech SKD250526 | 0.847 / 80.1% / 8 | 0.764 / 67.4% / 15 | 0.919 / 84.0% / 3 | 0.988 / 90.1% / 0 | 0.828 / 74.6% / 25 | 33 CPU |
+| TUP opt-1208 | 0.880 / 87.9% / 24 | 0.879 / 84.7% / 128 | 0.941 / 94.7% / 14 | 0.994 / 98.4% / 5 | 0.976 / 96.5% / 81 | 8.7 CPU |
+| TUP opt-0527 (2022) | 0.914 / 92.2% / 21 | 0.882 / 83.6% / 128 | 0.949 / 95.7% / 12 | 0.994 / 99.2% / 16 | 0.980 / 96.7% / 102 | 8.4 CPU |
 
 \* trained on these recordings (fine-tune split), not a test number.
 
@@ -876,16 +892,36 @@ ours = mean of two seeds):
   mixed_new by AP, with far fewer false alarms than SZU 0526. It trails SZU 0526 on gkd (0.955 against
   0.974).
 - Colour and number are nearly always right for every network once a plate is found (95-100%). The
-  exception is Tongji yolov8's crop classifier, at 79-93% on numbers.
+  exceptions are Tongji yolov8's crop classifier (79-93% on numbers), the TUP models (58-93% on
+  numbers, 83-100% on colour) and SKD250526 (91-99% on numbers).
 - armor-ulm, the newest model here (November 2026), scores below SZU 0526 everywhere and below our v8
   on dev, dev_mixed and mixed_new by AP. It is above v8 on gkd (0.918-0.925 against 0.878). Its 640
-  and 416 weights do about the same. It is the only external network that also marks gray (unlit) plates.
+  and 416 weights do about the same. With SZU 2026 and AT_NN it is one of the few external networks that
+  also mark gray (unlit) plates.
   Its training data is unknown and newer than QDU may be, so QDU is not certainly unseen for it.
+- The 2026 networks (added later the same day):
+  - SZU 2026 v8n finds the most plates on dev (95.7%, same as ft_v8) and has the best gkd AP (0.978).
+    But it raises the most false alarms on mixed_new of any model (154). SZU 2026 v5n is close to
+    SZU 0526 everywhere, with fewer false alarms (110 against 126 on mixed_new; 1 against 4 on QDU).
+    Neither beats SZU 0526 clearly.
+  - The four AT_NN models find every QDU plate with 0-4 false alarms (the cleanest QDU result here),
+    and 96-100% on gkd. On mixed_new they are slightly below v8 by AP (0.949-0.960 against 0.967)
+    while finding more plates (92-95% against 90%). Input size and variant barely matter.
+  - ShanghaiTech SKD250526 is the weakest network: it finds 67-84% outside QDU, though with few false
+    alarms. It has no unlit class.
+  - The TUP YOLOX models from 2022 still reach AP 0.976-0.980 on mixed_new, above our v8. mixed_armor
+    was gathered from 2021-2025 footage, so TUP may well have trained on some of it. They usually call
+    our sentry plates another number, so their number accuracy is only 58% on QDU. At awakening's
+    threshold 0.2 they raise 160-290 false alarms on the mixed footage.
+  - None of the new models beats ft_v8 on QDU or mixed_new by AP. On gkd, SZU 2026 v8n/v5n and
+    SZU 0526 are ahead of it (0.974-0.978 against 0.955).
 - The classical rm_auto_aim almost never raises a false alarm but finds few plates with default
   settings: 94.7% on QDU, 10-44% elsewhere. A fixed brightness threshold of 160 does not suit most of
   this footage, and it cannot see unlit plates.
 - At each repo's own working threshold (0.7 or 0.8), found drops (by 1 point on QDU, up to 20 on dev)
   and false alarms roughly halve. Tongji yolo11 at 0.8 finds only 70% on QDU, because its scores run lower.
+  The later repos run lower thresholds (SZU 2026 0.5, AT_NN 0.25, TUP via awakening 0.2, SKD 0.1): there
+  found rises a few points and false alarms grow, to 1.5-2 times for AT_NN and TUP.
 
 **Caveats.**
 - Unknown training data: a high external score on public footage may be memory, not skill.

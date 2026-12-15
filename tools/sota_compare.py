@@ -174,6 +174,169 @@ class ArmorUlm:
         return quads[idx], score[idx], color, np.array([ours_type(int(v)) for v in vid[idx]], int)
 
 
+def centre_letterbox(bgr, H, W, fill, rnd):
+    """Resize keeping aspect ratio (new size rounded with rnd, capped at the target), pad evenly on both
+    sides (the extra pixel at the bottom/right) with a constant grey. Returns (image, scale, left, top)."""
+    s = min(H / bgr.shape[0], W / bgr.shape[1])
+    nh, nw = min(rnd(bgr.shape[0] * s), H), min(rnd(bgr.shape[1] * s), W)
+    top, left = (H - nh) // 2, (W - nw) // 2
+    out = np.full((H, W, 3), fill, np.uint8)
+    out[top:top + nh, left:left + nw] = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
+    return out, s, left, top
+
+
+def inside_image(quads, bgr):
+    h, w = bgr.shape[:2]
+    return ((quads[..., 0] >= 0) & (quads[..., 0] <= w) & (quads[..., 1] >= 0) & (quads[..., 1] <= h)).all(1)
+
+
+class Szu2026:
+    """SZURPVision/26_NNDeployment_Lib_and_Detection_Models (Shenzhen RobotPilots, 2026).
+    Preprocessing (src/core/algorithm/NNdeployment/src/preprocess): scale = min, new size std::round-ed
+    and capped, centred, copyMakeBorder grey (124, 124, 124); OpenVINO converts BGR u8 -> RGB f32 / 255.
+    Post-processing (postprocess/network_postprocess.cpp):
+      v5n  (1, 25200, 22) rows: corners 0-7, objectness logit 8 (sigmoid), colours 9-12, numbers 13-21;
+      v8n  (1, 21, 6300) channels first: colours 0-3, numbers 4-12 (score = best number score), corners 13-20.
+    Colours blue, red, white (unlit), purple; purple is dropped before NMS. Numbers: sentry, 1, 2, 3, 4, 5,
+    outpost, base bottom, base top. cv::dnn::NMSBoxes on the corners' bounding rect, IoU 0.2
+    (defaultNmsThreshold); after NMS a plate with any corner outside the image is dropped. my_color = 2
+    (keep both colours), so the white-plate history check keeps everything."""
+
+    def __init__(self, path, H, W, v8):
+        self.net, self.H, self.W, self.v8 = compile_ov(path), H, W, v8
+
+    def __call__(self, bgr):
+        img, s, left, top = centre_letterbox(bgr, self.H, self.W, 124, round)
+        out = self.net(img[..., ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255)[0][0]
+        if self.v8:
+            out = out.T
+            col, num, kp = out[:, 0:4], out[:, 4:13], out[:, 13:21]
+            score = num.max(1)
+        else:
+            kp, col, num = out[:, :8], out[:, 9:13], out[:, 13:22]
+            score = 1 / (1 + np.exp(-out[:, 8]))
+        col, num = col.argmax(1), num.argmax(1)
+        sel = (score >= FLOOR) & (col != 3)
+        quads = (kp[sel].reshape(-1, 4, 2) - np.float32([left, top])) / s
+        score, col, num = score[sel], col[sel], num[sel]
+        keep = nms(quads, score, 0.2)
+        keep = keep[inside_image(quads[keep], bgr)] if len(keep) else keep
+        return quads[keep], score[keep], col[keep], np.array([ours_type(int(n)) for n in num[keep]], int)
+
+
+AT_TYPE = {0: 0, 6: 0, 7: 1, 2: 2, 8: 2}       # s0_o0 / s1_o0 sentry, s1_o1 one, s0_o3 / s1_o3 three
+
+
+class AtNN:
+    """PraySky1337/AT_NN_Detector (Actor&Thinker, HEBUST), YOLO26n-pose with NMS / TopK inside the model.
+    Preprocessing (preview.py, README): letterbox with int() truncation, centred (pad // 2), grey 114,
+    BGR -> RGB, / 255. Output (1, 30, 18) rows: box x1 y1 x2 y2, confidence, class id, colour scores
+    (blue, red, gray, purple), 4 corners, all in input pixels; an all-zero row ends the list. Classes
+    s{size}_o{number}: 0 s0_o0, 1 s0_o2, 2 s0_o3, 3 s0_o4, 4 s0_o5, 5 s0_o6 (outpost), 6 s1_o0, 7 s1_o1,
+    8 s1_o3, 9 s1_o4, 10 s1_o5, 11 s1_o7 (base). No extra NMS."""
+
+    def __init__(self, path, H, W):
+        self.net, self.H, self.W = compile_ov(path), H, W
+
+    def __call__(self, bgr):
+        img, s, left, top = centre_letterbox(bgr, self.H, self.W, 114, int)
+        out = self.net(img[..., ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255)[0][0]
+        zero = np.flatnonzero((out == 0).all(1))
+        out = out[:zero[0]] if len(zero) else out
+        out = out[out[:, 4] >= FLOOR]
+        quads = (out[:, 10:18].reshape(-1, 4, 2) - np.float32([left, top])) / s
+        color = np.array([0, 1, 2, 3])[out[:, 6:10].argmax(1)] if len(out) else np.zeros(0, int)
+        return quads, out[:, 4], color, np.array([AT_TYPE.get(int(round(c)), OTHER) for c in out[:, 5]], int)
+
+
+class ShtechSkd:
+    """Astra-Whale/SHtech_auto_aim (ShanghaiTech), asset/models/SKD250526.onnx.
+    Preprocessing (detect/preprocess_submodule.cpp): plain cv::resize to 640 x 512 (no letterbox),
+    BGR -> RGB, / 255; corners scaled back by original / input size (detect_submodule.cpp).
+    Output (1, 6720, 21) rows: corners 0-7 as grid offsets, score 8 (already 0-1), 8 number scores 9-16,
+    2 colour scores 17-18 (red, blue), 2 size scores 19-20. Decoding as detect/AXCL/AXCL.cpp: anchors run
+    stride 8, 16, 32, row by row; corner = raw * 2 * stride + cell top-left. The TensorRT path keeps the
+    128 best by score (TopK) and drops below KEEP_THRES 0.1; NMS: in score order, a box is removed if its
+    corners' bounding rect overlaps a kept one at all (area > 0). The repo has no label table for the 8
+    numbers (README: "label table not yet recorded"). Read here as 0 outpost, 1-5 numbers, 6 base,
+    7 sentry: predict/Tracker.cpp applies the outpost model to raw tag 0, and the interface numbers
+    robots 1-7 (7 = sentry, as in the referee system's robot ids). Checked on dev_mixed, the only dev
+    split with sentry plates: they come out as tag 7 (31 of 36)."""
+    W, H = 640, 512
+
+    def __init__(self, path):
+        self.net = compile_ov(path)
+        g = [(gx * st, gy * st, st) for st in (8, 16, 32) for gy in range(self.H // st) for gx in range(self.W // st)]
+        self.grid = np.float32(g)
+
+    def __call__(self, bgr):
+        x = cv2.resize(bgr, (self.W, self.H))[..., ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255
+        out = self.net(x)[0][0]
+        idx = np.argsort(-out[:, 8], kind="stable")[:128]
+        idx = idx[out[idx, 8] >= FLOOR]
+        out, g = out[idx], self.grid[idx]
+        quads = out[:, :8].reshape(-1, 4, 2) * 2 * g[:, None, 2:3] + g[:, None, :2]
+        quads = quads * np.float32([bgr.shape[1] / self.W, bgr.shape[0] / self.H])
+        quads = quads[:, [0, 1, 3, 2]]                                 # their swap: -> lt, lb, rb, rt
+        lo, hi = quads.min(1), quads.max(1)
+        kept = []
+        for i in range(len(out)):
+            if all(min(hi[i, 0], hi[j, 0]) - max(lo[i, 0], lo[j, 0]) <= 0 or
+                   min(hi[i, 1], hi[j, 1]) - max(lo[i, 1], lo[j, 1]) <= 0 for j in kept):
+                kept.append(i)
+        k = np.array(kept, int)
+        color = np.array([1, 0])[out[k, 17:19].argmax(1)] if len(k) else np.zeros(0, int)   # red, blue -> ours
+        num = out[k, 9:17].argmax(1) if len(k) else np.zeros(0, int)
+        return quads[k], out[k, 8], color, np.array([{7: 0, 1: 1, 3: 2}.get(int(n), OTHER) for n in num], int)
+
+
+class TupYolox:
+    """TUP-style YOLOX armor model as decoded by WUST-RM/awakening src/tasks/auto_aim/armor_detect/
+    armor_infer.cpp (Mode::TUP) with src/utils/utils.hpp letterbox: 416 x 416, scale = min, new size
+    int(x + 0.5), centred, grey 114, BGR, no /255 (USE_NORM false). Output (1, 3549, 21) rows: 4 corners
+    as grid offsets ((v + grid) * stride, strides 8 / 16 / 32), confidence 8 (already 0-1), colours 9-12
+    (blue, red, purple, none), numbers 13-20 (sentry, 1, 2, 3, 4, 5, outpost, base). Top 128 by score,
+    then NMS at IoU 0.35 on the corners' bounding rect; a suppressed box with the same number and colour
+    and IoU > 0.9 has its corners averaged into the kept one."""
+    size = 416
+
+    def __init__(self, path):
+        self.net = compile_ov(path)
+        g = [(gx, gy, st) for st in (8, 16, 32) for gy in range(self.size // st) for gx in range(self.size // st)]
+        self.grid = np.float32(g)
+
+    def __call__(self, bgr):
+        img, s, left, top = centre_letterbox(bgr, self.size, self.size, 114, lambda v: int(v + 0.5))
+        out = self.net(img.transpose(2, 0, 1)[None].astype(np.float32))[0][0]
+        idx = np.flatnonzero(out[:, 8] >= FLOOR)
+        idx = idx[np.argsort(-out[idx, 8], kind="stable")][:128]
+        out, g = out[idx], self.grid[idx]
+        quads = (out[:, :8].reshape(-1, 4, 2) + g[:, None, :2]) * g[:, None, 2:3]
+        score, col, num = out[:, 8], out[:, 9:13].argmax(1), out[:, 13:21].argmax(1)
+        lo, hi = quads.min(1), quads.max(1)
+        area = np.prod(hi - lo, 1)
+        kept, extra = [], {}
+        for i in range(len(out)):
+            keep = True
+            for j in kept:
+                iw = min(hi[i, 0], hi[j, 0]) - max(lo[i, 0], lo[j, 0])
+                ih = min(hi[i, 1], hi[j, 1]) - max(lo[i, 1], lo[j, 1])
+                inter = max(iw, 0) * max(ih, 0)
+                iou = inter / max(area[i] + area[j] - inter, 1e-9)
+                if iou > 0.35:
+                    keep = False
+                    if num[i] == num[j] and col[i] == col[j] and iou > 0.9 and abs(score[i] - score[j]) < 0.95:
+                        extra.setdefault(j, []).append(quads[i])
+                    break
+            if keep:
+                kept.append(i)
+        k = np.array(kept, int)
+        q = np.stack([np.mean([quads[j]] + extra.get(j, []), 0) for j in k]) if len(k) else quads[:0]
+        q = (q - np.float32([left, top])) / s
+        return (q, score[k], np.array([0, 1, 3, 2])[col[k]] if len(k) else np.zeros(0, int),
+                np.array([ours_type(int(n)) for n in num[k]], int))
+
+
 # sp_vision_25 tasks/auto_aim/armor.hpp: armor_properties (class id -> colour, name) for yolo11's 38 classes
 SP_COLOR = {"blue": 0, "red": 1, "extinguish": 2, "purple": 3}
 SP_PROPS = ([(c, n) for n in ("sentry", 1, 2, 3, 4, 5, "outpost") for c in ("blue", "red", "extinguish")]
@@ -353,6 +516,8 @@ class RmAutoAim:
 # ---------------------------------------------------------------------------------------------
 SP, RMCS, RMA = EXT / "sp_vision_25/assets", EXT / "rmcs_auto_aim_v2/models", EXT / "rm_auto_aim/armor_detector/model"
 ULM = EXT / "armor-ulm"           # weights/*.onnx only, from github.com/zz17360039377-sys/armor-ulm
+SZU26 = EXT / "szu_26_nn/所有模型"   # SZURPVision/26_NNDeployment_Lib_and_Detection_Models @ ccb5dfe0
+ATNN = EXT / "at_nn_detector/common"  # PraySky1337/AT_NN_Detector @ d7ceb26c
 MODELS = {
     "v8": lambda: Ours("v8"), "v8_seed1": lambda: Ours("v8_seed1"),
     "ft_v8": lambda: Ours("ft_v8"), "ft_v8_seed1": lambda: Ours("ft_v8_seed1"),
@@ -365,10 +530,21 @@ MODELS = {
     "rm_auto_aim": lambda: RmAutoAim(RMA / "mlp.onnx"),
     "armor_ulm_640": lambda: ArmorUlm(ULM / "armor-ulm-640.onnx", 640),
     "armor_ulm_416": lambda: ArmorUlm(ULM / "armor-ulm-416.onnx", 416),
+    "szu26_v8n": lambda: Szu2026(SZU26 / "onnx/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx", 480, 640, True),
+    "szu26_v5n": lambda: Szu2026(SZU26 / "openvino/Infantry-v5n-fp16-20250725/Infantry-v5n-Release-20260725.xml", 640, 640, False),
+    "praysky_coord_768": lambda: AtNN(ATNN / "praysky_coord_noe2e_0331_576x768.onnx", 576, 768),
+    "praysky_coord_640": lambda: AtNN(ATNN / "praysky_coord_noe2e_0331_640x640.onnx", 640, 640),
+    "praysky_c2psa_768": lambda: AtNN(ATNN / "praysky_c2psa_e2e_0228_576x768.onnx", 576, 768),
+    "praysky_c2psa_640": lambda: AtNN(ATNN / "praysky_c2psa_e2e_0228_640x640.onnx", 640, 640),
+    "shtech_skd250526": lambda: ShtechSkd(EXT / "shtech_auto_aim/asset/models/SKD250526.onnx"),
+    "wust_opt1208": lambda: TupYolox(EXT / "awakening/model/opt-1208-001.onnx"),
+    "tup_opt0527": lambda: TupYolox(EXT / "awakening/model/opt-0527-001.onnx"),
 }
 # threshold each repo actually uses before passing a plate on (its config files)
 DEPLOYED = {"szu_0526": 0.7, "szu_0708": 0.7, "tongji_yolov5": 0.8, "tongji_yolo11": 0.8, "tongji_yolov8": 0.7,
-            "rm_auto_aim": 0.7}
+            "rm_auto_aim": 0.7, "szu26_v8n": 0.5, "szu26_v5n": 0.5, "praysky_coord_768": 0.25,
+            "praysky_coord_640": 0.25, "praysky_c2psa_768": 0.25, "praysky_c2psa_640": 0.25,
+            "shtech_skd250526": 0.1, "wust_opt1208": 0.2, "tup_opt0527": 0.2}
 
 
 def run(names):
@@ -411,6 +587,15 @@ INFO = {   # name -> (label in the table, input size, device)
     "tongji_yolov8": ("Tongji sp_vision_25 yolov8 + tiny_resnet", "416", "CPU"),
     "rm_auto_aim": ("rm_auto_aim (classical + mlp)", "full image", "CPU"),
     "armor_ulm_640": ("BIT armor-ulm (YOLO26-ULM) 640", "640", "CPU"), "armor_ulm_416": ("BIT armor-ulm (YOLO26-ULM) 416", "416", "CPU"),
+    "szu26_v8n": ("SZU RobotPilots 2026 v8n (20260726)", "640x480", "CPU"),
+    "szu26_v5n": ("SZU RobotPilots 2026 v5n (20250725)", "640", "CPU"),
+    "praysky_coord_768": ("HEBUST AT_NN coord 0331 768x576", "768x576", "CPU"),
+    "praysky_coord_640": ("HEBUST AT_NN coord 0331 640", "640", "CPU"),
+    "praysky_c2psa_768": ("HEBUST AT_NN c2psa 0228 768x576", "768x576", "CPU"),
+    "praysky_c2psa_640": ("HEBUST AT_NN c2psa 0228 640", "640", "CPU"),
+    "shtech_skd250526": ("ShanghaiTech SKD250526", "640x512 (stretched)", "CPU"),
+    "wust_opt1208": ("TUP opt-1208-001 (WUST awakening)", "416", "CPU"),
+    "tup_opt0527": ("TUP opt-0527-001 (2022)", "416", "CPU"),
 }
 
 
@@ -465,7 +650,17 @@ def report():
           "  The score used here is the detector's, not the classifier's.",
           "- rm_auto_aim runs with its default parameters (binary threshold 160, classifier threshold 0.7), both",
           "  colours searched; its score is the number classifier's confidence. It cannot see unlit plates.",
-          "- External models: no class filter applied beyond what is listed; NMS IoU 0.3 as in their code.",
+          "- External models: no class filter applied beyond what is listed; NMS as in each repo's code (0.3 for",
+          "  the SZU 2025 / Tongji models, 0.2 for SZU 2026, built into the model for AT_NN, any overlap for",
+          "  ShanghaiTech, 0.35 for TUP via awakening).",
+          "- SZU 2026: purple plates and plates with a corner outside the image are dropped, as in their code.",
+          "- ShanghaiTech SKD250526 has only red/blue colours (no unlit class). Its 8 number classes have no label",
+          "  table in the repo; read as 0 outpost, 1-5, 6 base, 7 sentry from its tracker code (raw tag 0 gets the",
+          "  outpost model; robots are 1-7, 7 = sentry). Sentry plates in dev_mixed do come out as 7.",
+          "- Both TUP models often call our sentry plates 2, 6 or 7 (their sentry class is 0), so their number",
+          "  accuracy is low where sentries are common (qdu). The 2022 weights may predate the current sentry icon.",
+          "- TUP models: network output only. awakening also re-checks the number with chenjunnn's mlp.onnx and",
+          "  the colour by light-bar brightness; neither is reproduced.",
           "- ft_v8 and real_only were trained on taber_outside1, taber_inside1 and mixed_seen seq0002, so their dev and",
           "  dev_mixed numbers are not test numbers.",
           "- Nearly all false alarms of every model are far from any labelled plate. On mixed_new about half of the",
