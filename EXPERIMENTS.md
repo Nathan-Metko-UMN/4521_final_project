@@ -540,7 +540,24 @@ plates side by side, so it does not count toward the headline numbers. It stays 
 (An earlier version of this note said 47% of the plates are under 12 px. That was a mistake in the
 check: the widths were scaled down twice.)
 
-## Timeline (2026-12-13)
+## Test videos from other teams (2026-12-14)
+
+From the GitHub repos on the team's CV resources page, in `data/real/external_videos/` (git-ignored,
+test only, no labels). `tools/video_check.py` makes a sheet of 16 frames per video with version 8's
+boxes (`figures/examples/videos/`); what each video shows was decided by looking.
+
+| Video | Length | Shows | Use |
+|---|---|---|---|
+| `tongji/demo.avi` (Tongji, sp_vision_25) | 23 s | Robot camera at a competition: a lit sentry plate held by hand, a 3, 4s | Has our plates |
+| `shenzhen/装甲板.mp4` (Shenzhen RobotPilots) | 70 s | Dark room: a blue 3, a hero's large 1, a 4 | Has our plates |
+| `shenzhen/近距离上下陀螺.avi`, `远处旋转平移.avi` | 14 s, 13 s | Engineer (2) only, very dark | False alarms only |
+| `shanghaitech/test.avi` (ShanghaiTech) | 19 s | Infantry 4 only | False alarms only |
+| `actor_thinker/*.mp4` (3 videos) | | Their own boxes burned in, a screen recording, a phone filming a broadcast | Not usable |
+
+Seen on the sheets: version 8 finds the sentry, 3 and 1 in the first two. But on the dark engineer
+videos it calls the 2 plates "3" or "sentry" in more than half the frames, and the ShanghaiTech 4 a
+"3" in about a third: when the number cannot be read in the dark, it still picks one of ours.
+
 
 | Commit | What |
 |---|---|
