@@ -960,6 +960,25 @@ numbers recomputed under the new list (mean of two runs, dev + dev_mixed, OURS, 
 Version 9 replaces version 8 only if its average AP is at least version 8's minus 0.01, it finds
 more plates than version 8, and it has no more false alarms than version 8 (rounded up).
 
+**The list (2026-12-15).** 145 candidates; Claude marked 45 as real plates (in 45 frames) and 100
+as not, of which 15 were unsure. Almost all 45 are a robot's side plate seen nearly edge-on, next to
+the labelled front plate. By run, unblinded afterwards: v8 19 of its 53 false alarms, v8_seed1 20 of
+50, v9 28 of 73, v9_seed1 23 of 71. So version 8 was charged for unlabelled plates too, nearly as
+often. Marks: `data/real/robot_cameras/unlabelled_verdicts.txt`; review sheets
+`figures/unlabelled/review_<n>.jpg` (green = marked plate).
+
+**Result: version 9 still rejected.** Mean of two runs, dev + dev_mixed, OURS, confidence 0.5:
+
+| Measure | Version 8 | Version 9 | Needed | |
+|---|---|---|---|---|
+| Average AP | 0.943 | 0.962 | at least 0.933 | passes |
+| Real plates found | 89.5% | 92.4% | more than 89.5% | passes |
+| Real false alarms | 32 | 46.5 | at most 32 | **fails** |
+
+Per run (AP / false alarms): v8 dev 0.925 / 5, dev_mixed 0.960 / 29; v8_seed1 0.925 / 10,
+0.963 / 20; v9 0.951 / 6, 0.981 / 39; v9_seed1 0.944 / 6, 0.970 / 42. Both versions lose about a
+third of their false alarms; version 9 still has about 15 more, nearly all in mixed_seen.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
