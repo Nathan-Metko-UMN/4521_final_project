@@ -40,5 +40,20 @@ scp -r YOURID@agate.msi.umn.edu:armor/runs/v6_long YOURID@agate.msi.umn.edu:armo
 .\.venv\Scripts\python.exe tools\check_weak_spots.py v6_long v6_long_seed1
 ```
 
+**Other networks** (Model 1 Large and Model 2, trained like version 7; needs the latest code):
+
+```powershell
+.\.venv\Scripts\python.exe msi\pack.py --runs                 # code only -> msi\armor_update.tar
+scp msi\armor_update.tar YOURID@agate.msi.umn.edu:
+```
+```bash
+cd ~ && tar -xf armor_update.tar && cd armor && sbatch msi/networks.sbatch
+grep -h "^epoch" msi/logs/armor_nets_*_0.log | tail -3
+```
+```powershell
+scp -r "YOURID@agate.msi.umn.edu:armor/runs/v7_large*" "YOURID@agate.msi.umn.edu:armor/runs/v7_model2*" runs/
+.\.venv\Scripts\python.exe tools\check_weak_spots.py v7_large v7_large_seed1 v7_model2 v7_model2_seed1
+```
+
 Stop a job: `scancel JOBID`. Never train directly on the login node. Class accounts are closed after
 the semester, so copy everything you need back.

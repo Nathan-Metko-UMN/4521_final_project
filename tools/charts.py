@@ -29,7 +29,8 @@ ABLATION = [("repeat_1", "all effects, repeat 1"), ("repeat_2", "all effects, re
             ("no_pairs", "no plate pairs"), ("no_legible", "no legible limit"), ("no_lookalikes", "no lookalikes")]
 YOLO = [("yolo26n_scratch_v4", "YOLO26 nano,\nfrom scratch, v4"), ("yolo26n_v4", "YOLO26 nano,\npretrained, v4"),
         ("yolo26s_v4", "YOLO26 small,\npretrained, v4"), ("yolo26n_v6", "YOLO26 nano,\npretrained, v6")]
-MODELS = {"model1": "Model 1", "model2": "Model 2", "model1_large": "Model 1 Large", "model1_aug": "Model 1 Aug"}
+MODELS = {"model1": "Model 1", "model2": "Model 2", "model1_large": "Model 1 Large", "model1_aug": "Model 1 Aug",
+          "model1_large_aug": "Model 1 Large Aug", "model2_aug": "Model 2 Aug"}
 NAMES = {"type": ["sentry", "1", "3"], "color": ["blue", "red", "unlit"]}
 
 

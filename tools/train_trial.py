@@ -5,6 +5,9 @@ Usage (from the project root):
     python tools/train_trial.py --version simple  --epochs 10 --models model1
     python tools/train_trial.py --version regular --models model1_large --run v4 --train data/synth4/train --val data/synth4/val
 
+Models: model1, model2, model1_large, and with random colour/zoom/tilt changes while training
+model1_aug, model1_large_aug, model2_aug (see src/model/model1_aug.py).
+
 --version regular uses src/model, simple uses src/model/simple. Each version's own
 make_loader / train / evaluate are called, so this only chooses folders and epochs.
 Checkpoints and results go to runs/<--run, or the version>/ (the versions' own scripts would both
@@ -31,7 +34,7 @@ def main():
     p.add_argument("--train", nargs="+", default=["data/synth/train"], help="one or more folders, mixed together")
     p.add_argument("--val", nargs="+", default=["data/synth/val"])
     p.add_argument("--patience", type=int, help="stop when validation has not improved for this many epochs")
-    p.add_argument("--tilt", type=float, default=0, help="model1_aug: also turn half of the images by up to this many degrees")
+    p.add_argument("--tilt", type=float, default=0, help="*_aug models: also turn half of the images by up to this many degrees")
     p.add_argument("--run", help="folder under runs/ for the checkpoints (default: the version name)")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--seed", type=int, default=0, help="random seed for the starting weights and batch order")
@@ -47,9 +50,9 @@ def main():
     from model2 import Model2
     classes = {"model1": Model1, "model2": Model2}
     if args.version == "regular":
-        from model1_aug import Model1Aug
+        from model1_aug import Model1Aug, Model1LargeAug, Model2Aug
         from model1_large import Model1Large
-        classes.update(model1_aug=Model1Aug, model1_large=Model1Large)
+        classes.update(model1_aug=Model1Aug, model1_large=Model1Large, model1_large_aug=Model1LargeAug, model2_aug=Model2Aug)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out = ROOT / "runs" / (args.run or args.version)
@@ -76,7 +79,7 @@ def main():
         ckpt = str(out / f"{name}_best.pt")
         t0 = time.time()
         loader = train_loader
-        if name == "model1_aug":                     # same images, with random colour and scale changes
+        if name.endswith("_aug"):                    # same images, with random colour and scale changes
             from model1_aug import make_train_loader
             loader = make_train_loader([str(ROOT / f) for f in args.train], batch_size=args.batch, tilt=args.tilt)
         history = shared.train(model, loader, val_loader, device, epochs=args.epochs,

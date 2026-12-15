@@ -1,7 +1,7 @@
 """Two synthetic tests for false alarms, on images no model was trained on.
 
 Usage (from the project root):
-    python tools/check_false_alarms.py v7 v8          # model1_aug of each run
+    python tools/check_false_alarms.py v7 v8          # the trained network of each run (model1_aug, model1_large_aug or model2_aug)
 
 1. No icon: each lit plate (16 px or wider) of the version 6 validation images is tested twice, as
    it is and with the area between its light bars painted over in the plate's own dark colour. A
@@ -54,7 +54,8 @@ def main():
                 pairs.append((x, torch.from_numpy(blank).permute(2, 0, 1).float() / 255, torch.from_numpy(q), wide))
     small = np.array([p[3] < 30 for p in pairs])
     for run in sys.argv[1:]:
-        net = E.load_model(classes["model1_aug"], run, "model1_aug", device)
+        name = E.trained_model(run)
+        net = E.load_model(classes[name], run, name, device)
         hit, said = np.zeros((2, len(pairs)), bool), Counter()
         for i, (x, blank, q, _) in enumerate(pairs):
             with torch.no_grad():

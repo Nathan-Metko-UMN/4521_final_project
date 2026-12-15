@@ -1,7 +1,7 @@
 """Scores on real footage by plate tilt, and on the very dark synthetic validation images.
 
 Usage (from the project root):
-    python tools/check_weak_spots.py v6 v6_seed1                       # model1_aug of each run
+    python tools/check_weak_spots.py v6 v6_seed1                       # the trained network of each run (model1_aug, model1_large_aug or model2_aug)
 Several runs of the same setup are also averaged. Only real images that show nothing but our
 plates are used (development footage). Threshold 0.5, as everywhere.
 """
@@ -39,7 +39,8 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     rows = []
     for run in sys.argv[1:]:
-        net = E.load_model(classes["model1_aug"], run, "model1_aug", device)
+        name = E.trained_model(run)
+        net = E.load_model(classes[name], run, name, device)
         aps, plates, tilts, false = [], [], [], 0
         for split in ("dev", "dev_mixed"):
             D, P = [], []

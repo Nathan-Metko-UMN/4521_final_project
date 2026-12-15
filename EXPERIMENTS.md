@@ -394,6 +394,24 @@ The synthetic loss went down by another 0.06, but the real score did not move. M
 the same images now only makes the model better at the synthetic images, not at real footage. The
 next gains have to come from the images themselves (version 8, then version 9).
 
+## Model 1 Large and Model 2 with random changes (2026-12-14, on MSI)
+
+Only Model 1 was ever trained with the random colour, zoom and tilt changes, and that was the
+largest single gain found (see Model 1 Aug above). Model 1 Large and Model 2 were dropped before
+that, trained without them. Now both are trained exactly like version 7: the same images (synth6 +
+synth7_dark), the same changes, tilt 30, 40 epochs, early stop after 6, two runs each (seeds 0 and
+1). The networks themselves are not changed. `msi/networks.sbatch`, runs `v7_large[_seed1]` and
+`v7_model2[_seed1]`.
+
+**Rule, written before training.** Compared with version 7 of Model 1 Aug (two runs: real average
+AP 0.942); two runs differ by about 0.01:
+
+- A network **replaces Model 1 Aug** only if the real average AP of its two runs is at least 0.952.
+- Model 2 needs half the computation of Model 1 Aug (5.3 against 10.9 GFLOPs). If it gets at
+  least 0.932 (not clearly worse), it is written down as the **faster choice** for the robot, but
+  the default stays Model 1 Aug.
+- Scored with `tools/check_weak_spots.py` and `tools/check_false_alarms.py`, as version 7.
+
 ## Version 8: plates without our icons, lamps, plate-free images (2026-12-14)
 
 Same network and training as version 7. The images change:

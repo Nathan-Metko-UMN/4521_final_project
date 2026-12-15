@@ -15,6 +15,9 @@ Validation and test images are never changed.
 The ranges are YOLO26's default ones, not chosen by us, because the question is whether this
 part of YOLO's training explains its better score on real footage. (Tilt was added later, and is ours.)
 
+Model1LargeAug and Model2Aug are Model 1 Large and Model 2, unchanged, trained the same way, to see
+whether the other two networks also gain from it (they were only ever trained without it).
+
 Two rules of our own, so every label stays true to what is visible:
   * a labelled plate is never shrunk below 9 px wide, the smallest the generator draws;
   * no plate is cut so that its middle is outside but part of it still shows without a label.
@@ -24,6 +27,8 @@ import numpy as np
 import torch
 
 from model1 import Model1
+from model1_large import Model1Large
+from model2 import Model2
 from shared import ArmorDataset, collate
 
 HUE, SATURATION, BRIGHTNESS = 0.015, 0.7, 0.4        # largest change, as a share
@@ -33,6 +38,14 @@ MIN_PLATE_PX, BORDER = 9, 114
 
 class Model1Aug(Model1):
     """Same network as Model1. The separate name keeps its checkpoints and scores apart."""
+
+
+class Model1LargeAug(Model1Large):
+    """Same network as Model1Large, trained with the changes below."""
+
+
+class Model2Aug(Model2):
+    """Same network as Model2, trained with the changes below."""
 
 
 def change_colour(img, r):
