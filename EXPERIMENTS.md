@@ -346,7 +346,7 @@ learning rates: 0.0001, 0.0003 and 0.001 (version 7 used 0.001). The rate rises 
 and falls to 0 again. Early stop as before. `msi/continue.sbatch`.
 
 **Rule, written before training.** The learning rate is chosen by the lowest synthetic validation
-loss, averaged over both models (version 7 ended at 1.294 and 1.290 on the same images). Real
+loss, averaged over both models (version 7 ended at 1.295 and 1.294 on the same images). Real
 footage is scored only for that rate. It replaces version 7 only if the real average AP of the two
 is at least 0.952 (0.942 + 0.01).
 
