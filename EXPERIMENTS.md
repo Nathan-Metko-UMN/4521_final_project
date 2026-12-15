@@ -533,6 +533,10 @@ HBUT is far lower. Looked at afterwards, for version 8's first run (`tools/hbut_
 - **Unlabelled plates.** Only 21 of version 8's boxes are away from any labelled plate, and most of
   those are clearly plates that were not labelled.
 
+Decision (Nathan, after looking at the sheet): HBUT is old footage, with robots that carry two
+plates side by side, so it does not count toward the headline numbers. It stays in
+`results/all_real.md` as a side note. Blind and heldout are the clean numbers.
+
 (An earlier version of this note said 47% of the plates are under 12 px. That was a mistake in the
 check: the widths were scaled down twice.)
 
