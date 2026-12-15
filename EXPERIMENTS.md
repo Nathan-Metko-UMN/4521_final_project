@@ -515,13 +515,26 @@ but the ratio was not fitted to them. HBUT scores are therefore a bit low for ev
 On blind, the cleanest footage, both versions reach 0.988 and version 8 has a third fewer false
 alarms. The blind QDU labels were made by a model, which may make them easier than hand labels.
 
-HBUT is far lower, for two reasons found afterwards (`v8`, scratch check, not used for any choice):
-- **Its plates are tiny.** The images are 640 px; at our 416 px input, 47% of its plates are under
-  12 px wide and 97% under 20 px. Under 12 px version 8 finds 13%, at 12 to 20 px 55%.
-- **Box labels.** Of version 8's 291 false alarms (first run), 270 sit on a labelled plate but
-  overlap its box by less than IoU 0.5, so they count as a false alarm and a miss at once. Only 21
-  are away from any labelled plate.
-So HBUT mostly measures small, far plates, where the 416 px input is the limit.
+HBUT is far lower. Looked at afterwards, for version 8's first run (`tools/hbut_issues.py v8` ->
+`figures/examples/hbut_issues_v8.jpg`), not used for any choice:
+
+| HBUT plate width at our 416 px input (their box) | Share of plates | Found |
+|---|---|---|
+| under 12 px | 9% | 1% |
+| 12 to 20 px | 46% | 20% |
+| 20 to 30 px | 41% | 57% |
+| 30 to 50 px | 4% | 74% |
+
+- **Small, washed-out plates seen from above.** Most images look down on the robots from high up,
+  with pale colours and compression, and many plates face sideways. Our images are taken from robot
+  height. Even plates 20 to 30 px wide are found only 57% of the time.
+- **Box labels.** 380 plates are found but overlap their box by less than IoU 0.5, mostly tilted
+  plates, whose upright box differs from their flat one. Each counts as a miss and a false alarm.
+- **Unlabelled plates.** Only 21 of version 8's boxes are away from any labelled plate, and most of
+  those are clearly plates that were not labelled.
+
+(An earlier version of this note said 47% of the plates are under 12 px. That was a mistake in the
+check: the widths were scaled down twice.)
 
 ## Timeline (2026-12-13)
 
