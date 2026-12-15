@@ -41,6 +41,8 @@ def main():
     p.add_argument("--lr", type=float, default=1e-3, help="highest learning rate; it rises over the first epoch, then falls to 0")
     p.add_argument("--init", help="start from these saved weights instead of random ones (to train a finished model further)")
     p.add_argument("--overfit-only", action="store_true", help="only run the one-batch bug check")
+    p.add_argument("--workers", type=int, help="*_aug models: image loading processes, kept between epochs "
+                                               "(default: 10, new ones every epoch, as before)")
     args = p.parse_args()
 
     src = ROOT / "src" / "model" / ("simple" if args.version == "simple" else "")
@@ -61,7 +63,8 @@ def main():
     def loader_for(folders, shuffle=False):
         data = torch.utils.data.ConcatDataset([shared.ArmorDataset(str(ROOT / f)) for f in folders])
         return torch.utils.data.DataLoader(data, batch_size=args.batch, shuffle=shuffle, num_workers=2,
-                                           collate_fn=shared.collate, pin_memory=torch.cuda.is_available())
+                                           collate_fn=shared.collate, pin_memory=torch.cuda.is_available(),
+                                           persistent_workers=bool(args.workers))
 
     train_loader, val_loader = loader_for(args.train, shuffle=True), loader_for(args.val)
     fps_fn = getattr(shared, "benchmark_fps", None) or shared.measure_fps
@@ -81,7 +84,8 @@ def main():
         loader = train_loader
         if name.endswith("_aug"):                    # same images, with random colour and scale changes
             from model1_aug import make_train_loader
-            loader = make_train_loader([str(ROOT / f) for f in args.train], batch_size=args.batch, tilt=args.tilt)
+            loader = make_train_loader([str(ROOT / f) for f in args.train], batch_size=args.batch, tilt=args.tilt,
+                                       **(dict(num_workers=args.workers, persistent=True) if args.workers else {}))
         history = shared.train(model, loader, val_loader, device, epochs=args.epochs,
                                lr=args.lr, ckpt=ckpt, **(dict(patience=args.patience) if args.patience else {}))
         minutes = (time.time() - t0) / 60

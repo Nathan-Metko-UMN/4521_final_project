@@ -597,6 +597,46 @@ test. The project's result stays "synthetic only"; `detect.py` keeps using versi
 - **No changes after seeing the test scores:** settings, split and footage are fixed above. These
   runs do not count toward the main result.
 
+**What happened while training.**
+- `ft_v8` stopped at epoch 15 and kept epoch 7. `ft_v8_seed1` ran all 30 epochs.
+- The first `real_only` run froze after about 45 minutes: Windows ran out of committed memory. It
+  started 12 new loading processes every epoch, about 1.9 GB each, and other programs held about
+  66 GB.
+- It was deleted and both control runs were restarted with `--workers 4` (new option in
+  `train_trial.py`: 4 loading processes kept for the whole run). The data, model and settings did
+  not change. Epochs took 6 s instead of 35 s.
+- Both control runs used all 80 epochs and were still improving a little at the end.
+
+**Result** (`results/finetune_real.md`, two-run averages):
+
+| Footage | | Synthetic only (`v8`) | Synthetic, then real (`ft_v8`) | Real only |
+|---|---|---|---|---|
+| QDU, cleanest (867 images, 1,784 plates) | AP | 1.000 | 1.000 | 0.999 |
+| | found | 99.9% | 99.9% | 98.7% |
+| | false alarms | 11 | **4** | 26 (7, 44) |
+| mixed_new (1,040 images, 1,412 plates) | AP | 0.967 | **0.988** | 0.957 |
+| | found | 89.8% | **96.5%** | 88.8% |
+| | false alarms | 38 | 38 | 48 |
+| GKD, flatters real-trained (75 images, 94 plates) | AP | 0.878 | **0.955** | 0.932 |
+| | found | 76.1% | **93.7%** | 86.2% |
+| | false alarms | 6 | 7 | 4 |
+
+The two runs of each model agree closely, except the real-only false alarms on QDU (7 and 44).
+
+**What it shows.**
+1. **Synthetic first, then real, is best everywhere.**
+   - On mixed_new it finds 6.7 points more plates than synthetic only, with no more false alarms.
+   - On QDU, where every model finds nearly every plate, it has the fewest false alarms.
+2. **Synthetic only matches 1,084 real images.**
+   - Without any real image, `v8` is as good as or better than the same network trained on the real
+     images alone, on footage the real images did not come from: QDU and mixed_new.
+   - Only on GKD, whose recordings the real images share, is real-only ahead.
+   - Caveat: the real-only runs were still improving at 80 epochs.
+3. **QDU is too easy to separate the models on AP.** v8 already gets an AP of 1.000 there, so only
+   false alarms can show a difference. The AP gain rests on mixed_new, which comes from the same
+   collection as the training images, though from other sequences, with images that look like test
+   frames removed.
+
 
 | Commit | What |
 |---|---|

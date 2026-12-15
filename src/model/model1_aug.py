@@ -104,9 +104,12 @@ class AugmentedDataset(ArmorDataset):
         return torch.from_numpy(img).permute(2, 0, 1).float() / 255, torch.from_numpy(plates)
 
 
-def make_train_loader(roots, batch_size=32, num_workers=10, tilt=0):
-    """roots: one folder or a list of folders that are mixed together."""
+def make_train_loader(roots, batch_size=32, num_workers=10, tilt=0, persistent=False):
+    """roots: one folder or a list of folders that are mixed together.
+    persistent: keep the worker processes between epochs (on Windows, starting new ones every epoch
+    uses up memory over long runs)."""
     roots = [roots] if isinstance(roots, str) else roots
     data = torch.utils.data.ConcatDataset([AugmentedDataset(r, tilt) for r in roots])
     return torch.utils.data.DataLoader(data, batch_size=batch_size, shuffle=True, num_workers=num_workers,
-                                       collate_fn=collate, pin_memory=torch.cuda.is_available())
+                                       collate_fn=collate, pin_memory=torch.cuda.is_available(),
+                                       persistent_workers=persistent and num_workers > 0)
