@@ -1,10 +1,20 @@
-"""Cut-outs of every false alarm of a run on real footage, sorted by what went wrong.
+"""Where do version 9's extra false alarms come from? Every false alarm (score > 0.5) of v8 and v9 on
+development footage, and which of v9's are new.
 
 Usage (from the project root):
-    python tools/false_alarms.py v7          # -> figures/examples/false_alarms_v7_<n>.jpg
+    python tools/false_alarms.py                    # -> figures/examples/fa_v9_<n>.jpg + tables in the terminal
+    python tools/false_alarms.py --no-reflections   # sheets without the floor reflections (REFLECTIONS below)
 
-Same images and rules as the main score: development footage with only our plates, confidence above
-0.5. Coloured box = what the model said, thin white box = a labelled plate. Do not publish the sheets.
+Development footage only (dev + dev_mixed), only images where every labelled plate is ours,
+confidence 0.5, matched exactly as tools/eval_real.py does (box IoU 0.5 from the corners; a box on
+an ignored plate is not a false alarm). Seeds are compared in pairs: v9 with v8, v9_seed1 with v8_seed1.
+A v9 false alarm is "new" if the v8 run of the same seed has no false alarm overlapping it (IoU > 0.3)
+in that frame.
+
+Where it is: the nearest labelled plate in the frame, and the false alarm's centre relative to it in
+plate widths (right +, down +). On the sheets: thin white = labels, red = the false alarm, with its
+predicted colour / number / score; the cut-out is 4 false-alarm widths across (at least 90 px).
+The sheets show real frames: do not publish or commit them.
 """
 import sys
 from collections import Counter
@@ -17,64 +27,153 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eval_real as E  # noqa: E402
 
-SIDE, COLS, ROWS = 230, 7, 6
-BGR = [(255, 150, 40), (70, 70, 255), (200, 200, 200)]        # blue, red, unlit
+PAIRS = [("v8", "v9"), ("v8_seed1", "v9_seed1")]
+TH = 0.5
+SIDE, COLS, ROWS = 300, 5, 4
+# New v9 false alarms that are a robot's lights reflected on a shiny floor just below it. Picked by eye
+# from the first sheets on 2026-12-15 (numbers 63-76 there); left out with --no-reflections.
+REFLECTIONS = {("v9_seed1", "000638"), ("v9", "000825"), ("v9", "001017"), ("v9_seed1", "001227"),
+               ("v9_seed1", "001452"), ("v9_seed1", "001932"), ("v9", "003451"), ("v9_seed1", "003490"),
+               ("v9_seed1", "004955"), ("v9_seed1", "005178"), ("v9_seed1", "005408")}
 
 
 def false_alarms(shared, det, gt):
-    """(index, group, overlap) of each false alarm in one frame. Same matching as eval_real.match_frame."""
-    boxes, dc, gc = shared.corners_to_boxes, det["corners"].cpu(), gt[:, 2:].reshape(-1, 4, 2)
-    iou = shared.box_iou(boxes(dc), boxes(gc)).numpy() if len(dc) and len(gc) else np.zeros((len(dc), len(gc)))
+    """Indices of detections above TH that eval_real.match_frame counts as false alarms."""
+    boxes = shared.corners_to_boxes
+    dc, gc = det["corners"].cpu(), gt[:, 2:].reshape(-1, 4, 2)
+    tested = gt[:, 1] >= 0
+    iou = shared.box_iou(boxes(dc), boxes(gc)) if len(dc) and len(gc) else torch.zeros(len(dc), len(gc))
     used, out = set(), []
     for d in det["score"].argsort(descending=True).tolist():
-        free = [(iou[d, g], g) for g in range(len(gc)) if g not in used and iou[d, g] >= 0.5]
-        if free:
-            used.add(max(free)[1])
-            continue
-        best = float(iou[d].max()) if len(gc) else 0.0
-        out.append((d, "second box on a plate" if best >= 0.5 else "box on a plate, badly placed" if best >= 0.1 else "no labelled plate there", best))
+        cand = [(float(iou[d, g]), g) for g in range(len(gc)) if tested[g] and g not in used and iou[d, g] >= 0.5]
+        if cand:
+            used.add(max(cand)[1])
+        elif not any(not tested[g] and iou[d, g] >= 0.2 for g in range(len(gc))):
+            if float(det["score"][d]) > TH:
+                out.append(d)
     return out
 
 
+def where(q, gt):
+    """(distance in plate widths, dx, dy) of quad q's centre from the nearest labelled plate."""
+    if not len(gt):
+        return None
+    plates = gt[:, 2:].reshape(-1, 4, 2).numpy()
+    c = q.mean(0)
+    best = None
+    for p in plates:
+        w = max(E.plate_width(p), 1.0)
+        dx, dy = (c - p.mean(0)) / w
+        d = float(np.hypot(dx, dy))
+        if best is None or d < best[0]:
+            best = (d, float(dx), float(dy))
+    return best
+
+
+def place(dist):
+    if dist is None:
+        return "no plate in frame"
+    d, dx, dy = dist
+    if d < 0.8:
+        return "on/overlapping a plate"
+    if d < 3 and abs(dx) < 1.2 and dy < 0:
+        return "just above a plate"
+    if d < 3 and abs(dx) < 1.2 and dy > 0:
+        return "just below a plate"
+    if d < 3:
+        return "beside a plate"
+    return "far from any plate"
+
+
+def cut_out(img, q, gt):
+    """Close-up 8 false-alarm widths across (at least 120 px), above the whole frame shrunk to SIDE."""
+    c = q.mean(0)
+    r = max(60.0, 4.0 * float(np.ptp(q, 0).max()))
+    m = np.float32([[SIDE / (2 * r), 0, (r - c[0]) * SIDE / (2 * r)], [0, SIDE / (2 * r), (r - c[1]) * SIDE / (2 * r)]])
+    cut = cv2.warpAffine(img, m, (SIDE, SIDE), flags=cv2.INTER_CUBIC)
+    at = lambda p: (p @ m[:, :2].T + m[:, 2]).round().astype(np.int32)
+    for p in gt[:, 2:].reshape(-1, 4, 2).numpy():
+        cv2.polylines(cut, [at(p)], True, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.polylines(cut, [at(q)], True, (40, 40, 255), 2, cv2.LINE_AA)
+    k = SIDE / img.shape[1]
+    whole = cv2.resize(img, (SIDE, round(img.shape[0] * k)), interpolation=cv2.INTER_AREA)
+    for p in gt[:, 2:].reshape(-1, 4, 2).numpy():
+        cv2.polylines(whole, [(p * k).round().astype(np.int32)], True, (255, 255, 255), 1, cv2.LINE_AA)
+    x0, y0 = (q.min(0) * k).astype(int) - 6
+    x1, y1 = (q.max(0) * k).astype(int) + 6
+    cv2.rectangle(whole, (x0, y0), (x1, y1), (40, 40, 255), 2, cv2.LINE_AA)
+    return np.vstack([cut, np.full((4, SIDE, 3), 255, np.uint8), whole])
+
+
 def main():
-    run = sys.argv[1]
     shared, classes = E.load_version("regular")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    net = E.load_model(classes["model1_aug"], run, "model1_aug", device)
-    found = []
+    runs = [r for pair in PAIRS for r in pair]
+    nets = {run: E.load_model(classes["model1_aug"], run, "model1_aug", device) for run in runs}
+    fas = {run: [] for run in runs}
     for split in ("dev", "dev_mixed"):
         for g in E.SPLITS[split]:
+            names = [Path(p).stem for p in shared.ArmorDataset(str(E.REAL / g)).images]
+            k = 0
             for images, labels in shared.make_loader(str(E.REAL / g), batch_size=16):
                 with torch.no_grad():
-                    dets = net.decode(net(images.to(device)), 0.5)
-                for x, det, gt in zip(images, dets, labels):
+                    found = {run: net.decode(net(images.to(device)), 0.02) for run, net in nets.items()}
+                for b, (x, gt) in enumerate(zip(images, labels)):
+                    name, k = names[k], k + 1
                     if not E.only_ours(gt):
                         continue
-                    for d, group, overlap in false_alarms(shared, det, gt):
-                        q = det["corners"][d].cpu().numpy()
-                        c, r = q.mean(0), max(22.0, 2.0 * float(np.ptp(q, 0).max()))
-                        img = cv2.cvtColor((x.permute(1, 2, 0).numpy() * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
-                        m = np.float32([[SIDE / (2 * r), 0, (r - c[0]) * SIDE / (2 * r)], [0, SIDE / (2 * r), (r - c[1]) * SIDE / (2 * r)]])
-                        cut = cv2.warpAffine(img, m, (SIDE, SIDE), flags=cv2.INTER_CUBIC)
-                        at = lambda p: ((p @ m[:, :2].T + m[:, 2])).round().astype(np.int32)
-                        for p in gt[:, 2:].reshape(-1, 4, 2).numpy():
-                            cv2.polylines(cut, [at(p)], True, (255, 255, 255), 1, cv2.LINE_AA)
-                        k, ty, s = int(det["color"][d]), int(det["type"][d]), float(det["score"][d])
-                        cv2.polylines(cut, [at(q)], True, BGR[k], 2, cv2.LINE_AA)
-                        found.append((group, -s, f"{shared.TYPE_NAMES[ty]} {100 * s:.0f}%", k, cut))
-    found.sort(key=lambda f: f[:2])
-    print(len(found), "false alarms:", dict(Counter(f[0] for f in found)))
-    print("above 80% sure:", sum(f[1] < -0.8 for f in found))
+                    img = None
+                    for run in runs:
+                        det = found[run][b]
+                        for d in false_alarms(shared, det, gt):
+                            q = det["corners"][d].cpu().numpy()
+                            if img is None:
+                                img = cv2.cvtColor((x.permute(1, 2, 0).numpy() * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+                            dist = where(q, gt)
+                            fas[run].append(dict(frame=f"{g}/{name}", group=g, q=q, score=float(det["score"][d]),
+                                                 colour=("blue", "red", "unlit")[int(det["color"][d])],
+                                                 type=shared.TYPE_NAMES[int(det["type"][d])], width=E.plate_width(q),
+                                                 dist=dist, place=place(dist), cut=cut_out(img, q, gt)))
+
+    for old, new in PAIRS:
+        for f in fas[new]:
+            twins = [o["q"] for o in fas[old] if o["frame"] == f["frame"]]
+            f["new"] = not any(float(shared.box_iou(shared.corners_to_boxes(torch.from_numpy(f["q"])[None]),
+                                                    shared.corners_to_boxes(torch.from_numpy(t)[None]))[0, 0]) > 0.3 for t in twins)
+        n_new = sum(f["new"] for f in fas[new])
+        print(f"\n=== {new} vs {old}: false alarms {len(fas[new])} vs {len(fas[old])}; new in {new}: {n_new}, "
+              f"gone from {old}: {len(fas[old]) - (len(fas[new]) - n_new)}")
+        for key in ("group", "place", "colour", "type"):
+            a = Counter(f[key] for f in fas[old])
+            b = Counter(f[key] for f in fas[new])
+            c = Counter(f[key] for f in fas[new] if f["new"])
+            print(f"  by {key}:")
+            for v in sorted(set(a) | set(b), key=lambda v: -b[v]):
+                print(f"    {v:24s} {old} {a[v]:4d}   {new} {b[v]:4d}   new {c[v]:4d}")
+        w = lambda lst, lo, hi: sum(lo <= f["width"] < hi for f in lst)
+        print("  by width (px at 416):", {f"{lo}-{hi}": (w(fas[old], lo, hi), w(fas[new], lo, hi)) for lo, hi in ((0, 12), (12, 20), (20, 40), (40, 1e9))})
+        frames = Counter(f["frame"] for f in fas[new] if f["new"])
+        print(f"  new ones fall in {len(frames)} frames; most in one frame: {frames.most_common(3)}")
+
+    show = sorted([dict(f, run=r) for r in ("v9", "v9_seed1") for f in fas[r] if f["new"]],
+                  key=lambda f: (f["place"], f["frame"], f["run"]))
+    if "--no-reflections" in sys.argv:
+        show = [f for f in show if (f["run"], f["frame"][-6:]) not in REFLECTIONS]
+    print(f"\nsheets: {len(show)} new v9 false alarms")
+    out_dir = E.ROOT / "figures/examples"
+    out_dir.mkdir(parents=True, exist_ok=True)
     n = COLS * ROWS
-    for page in range(-(-len(found) // n)):
+    for page in range(-(-len(show) // n)):
         cells = []
-        for i, (group, _, text, k, cut) in enumerate(found[page * n:(page + 1) * n], page * n + 1):
-            top = np.full((40, SIDE, 3), 255, np.uint8)
-            cv2.putText(top, f"{i}. {text}", (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (20, 20, 20), 1, cv2.LINE_AA)
-            cv2.putText(top, group, (4, 33), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (110, 110, 110), 1, cv2.LINE_AA)
-            cells.append(cv2.copyMakeBorder(np.vstack([top, cut]), 0, 6, 0, 6, cv2.BORDER_CONSTANT, value=(255,) * 3))
+        for i, f in enumerate(show[page * n:(page + 1) * n], page * n + 1):
+            top = np.full((56, SIDE, 3), 255, np.uint8)
+            cv2.putText(top, f"{i}. {f['run']}  {f['colour']} {f['type']} {100 * f['score']:.0f}%  {f['width']:.0f}px",
+                        (4, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (20, 20, 20), 1, cv2.LINE_AA)
+            cv2.putText(top, f["frame"][-34:], (4, 33), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (90, 90, 90), 1, cv2.LINE_AA)
+            cv2.putText(top, f["place"], (4, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (130, 130, 130), 1, cv2.LINE_AA)
+            cells.append(cv2.copyMakeBorder(np.vstack([top, f["cut"]]), 0, 6, 0, 6, cv2.BORDER_CONSTANT, value=(255,) * 3))
         cells += [np.full_like(cells[0], 255)] * (-len(cells) % COLS)
-        out = E.ROOT / f"figures/examples/false_alarms_{run}_{page + 1}.jpg"
+        out = out_dir / f"fa_v9_{page + 1}.jpg"
         cv2.imwrite(str(out), np.vstack([np.hstack(cells[i:i + COLS]) for i in range(0, len(cells), COLS)]), [cv2.IMWRITE_JPEG_QUALITY, 90])
         print("wrote", out.relative_to(E.ROOT))
 
