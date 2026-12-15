@@ -221,8 +221,17 @@ def summarise(dets, plates, th):
                 by_type={n: r([p for p in plates if p["type"] == c]) for c, n in ((0, "sentry"), (1, "1"), (2, "3"))})
 
 
-def score(version, run, split, names, thresholds):
+def score(version, run, split, names, thresholds, size=416):
+    """size: the square the frames are letterboxed to (the models were trained at 416). Results of
+    another size are kept under "<split>@<size>"; plate widths for by_size are then at that size."""
     shared, classes = load_version(version)
+    tag = split if size == 416 else f"{split}@{size}"
+
+    def loader(root):
+        if size == 416:
+            return shared.make_loader(root, batch_size=16)
+        return torch.utils.data.DataLoader(shared.ArmorDataset(root, img_size=size), batch_size=16, num_workers=2,
+                                           collate_fn=shared.collate, pin_memory=torch.cuda.is_available())
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out_file = ROOT / "runs" / run / "real_results.json"
     results = json.loads(out_file.read_text()) if out_file.exists() else {}
@@ -232,7 +241,7 @@ def score(version, run, split, names, thresholds):
         ours = ([], [])                                  # only images where every labelled plate is one of ours
         for g in SPLITS[split]:
             D[g], P[g] = [], []
-            for imgs, gts in shared.make_loader(str(REAL / g), batch_size=16):
+            for imgs, gts in loader(str(REAL / g)):
                 with torch.no_grad():
                     dets = model.decode(model(imgs.to(device)), 0.02)
                 for det, gt in zip(dets, gts):
@@ -247,9 +256,9 @@ def score(version, run, split, names, thresholds):
         for th in thresholds:
             for g in (D if th == thresholds[0] else ["ALL", "OURS"]):
                 m = summarise(D[g], P[g], th)
-                results[f"{split}/{name}/{g}/{th}"] = m
+                results[f"{tag}/{name}/{g}/{th}"] = m
                 f = lambda v: "  -  " if v is None else f"{v:.3f}"
-                print(f"{run} {name} {split} t={th} {g:15s} n {m['plates']:3d}  AP {m['ap']:.3f}  P {m['precision']:.3f}  R {m['recall']:.3f}  F1 {m['f1']:.3f}  "
+                print(f"{run} {name} {tag} t={th} {g:15s} n {m['plates']:3d}  AP {m['ap']:.3f}  P {m['precision']:.3f}  R {m['recall']:.3f}  F1 {m['f1']:.3f}  "
                       f"colour {f(m['color_acc'])}  type {f(m['type_acc'])}  corner {f(m['corner_err_median'])}  fp {m['fp']}"
                       + (f"\n      size {m['by_size']}  colour {m['by_color']}  type {m['by_type']}" if g == "ALL" and th == thresholds[0] else ""), flush=True)
             if th == 0.5:
@@ -258,8 +267,8 @@ def score(version, run, split, names, thresholds):
                 with log.open("a", encoding="utf-8") as f:
                     if new:
                         f.write("time,run,model,split,threshold,plates,ap,precision,recall,f1\n")
-                    for tag, m in ((split, results[f"{split}/{name}/ALL/{th}"]), (f"{split}_ours", results[f"{split}/{name}/OURS/{th}"])):
-                        f.write(f"{time.strftime('%Y-%m-%d %H:%M')},{run},{name},{tag},{th},{m['plates']},{m['ap']:.3f},{m['precision']:.3f},{m['recall']:.3f},{m['f1']:.3f}\n")
+                    for t, m in ((tag, results[f"{tag}/{name}/ALL/{th}"]), (f"{tag}_ours", results[f"{tag}/{name}/OURS/{th}"])):
+                        f.write(f"{time.strftime('%Y-%m-%d %H:%M')},{run},{name},{t},{th},{m['plates']},{m['ap']:.3f},{m['precision']:.3f},{m['recall']:.3f},{m['f1']:.3f}\n")
     out_file.write_text(json.dumps(results, indent=1))
 
 
@@ -331,6 +340,7 @@ def main():
     p.add_argument("--out")
     p.add_argument("--thresh", type=float, nargs="+", default=[0.5, 0.3])
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--size", type=int, default=416, help="score: letterbox frames to this size (multiple of 32)")
     a = p.parse_args()
     a.run = a.run or a.version
     if a.action == "convert":
@@ -338,7 +348,7 @@ def main():
     elif a.action == "convert_rmcv":
         convert_rmcv()
     elif a.action == "score":
-        score(a.version, a.run, a.split, a.models, a.thresh)
+        score(a.version, a.run, a.split, a.models, a.thresh, a.size)
     elif a.action == "classes":
         class_sheet(a.src, a.out)
     else:

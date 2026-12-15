@@ -870,6 +870,22 @@ ours = mean of two seeds):
   RTX 4060 Ti while another training job used it.
 - QDU labels came from an unnamed model, so QDU may favour whichever detector made them.
 
+## Larger input at test time (plan written 2026-12-15, before scoring)
+
+**Why.** Half of what v8 misses on development footage is plates under 12 px wide (section "What
+version 8 misses"). The strongest open-source model (SZU) reads frames at 640 px; ours at 416. Our
+models are fully convolutional, so the same weights can read a larger frame without retraining.
+Plates then look bigger to the model than in training, which may also cost something.
+
+**How.** `tools/eval_real.py score --size <s>` letterboxes the frames to s instead of 416. Sizes
+tried: 512, 640. Model: v8 (seeds 0 and 1). Development footage only (dev + dev_mixed, OURS,
+confidence 0.5), scored the same way as everything else.
+
+**Rule, written before the scores.** A larger size replaces 416 only if, averaged over the two runs,
+its average AP is at most 0.01 below 416's, it finds more real plates, and it has no more false
+alarms. If both pass, the one finding more plates wins. The chosen size is then used for every
+model (v8, v9, fine-tuned) on the test footage, with 416 also reported. Speed at each size is noted.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
