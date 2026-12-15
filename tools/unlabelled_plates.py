@@ -1,0 +1,151 @@
+"""Real armor plates that the development labels leave out, so a model that finds one is not
+charged with a false alarm. Development footage only (dev + dev_mixed); test footage is untouched.
+See EXPERIMENTS.md, "Unlabelled plates in the development footage".
+
+Usage (from the project root):
+    python tools/unlabelled_plates.py collect   # candidates + blind sheets figures/unlabelled/cand_<n>.jpg
+    python tools/unlabelled_plates.py decide    # verdicts -> unlabelled_plates.json + figures/unlabelled/review_<n>.jpg
+
+collect: every false alarm above 0.5 of v8, v8_seed1, v9 and v9_seed1 on dev and dev_mixed OURS
+frames (counted exactly as tools/eval_real.py does), merged when they overlap (IoU > 0.3) in the same
+frame. They are shuffled (seed 0) and drawn with only a number, so the judge cannot tell which model
+found which. Writes data/real/robot_cameras/unlabelled_candidates.json.
+
+decide: reads data/real/robot_cameras/unlabelled_verdicts.txt, one line per candidate, "<number> plate"
+or "<number> no" (anything else, or a missing line, counts as no), and writes
+data/real/robot_cameras/unlabelled_plates.json: {"<group>/<frame>": [[[x, y] x 4], ...]} in the
+416 x 416 letterboxed frame, as the models see it. eval_real.py score --unlabelled uses it.
+
+The sheets show real frames: do not publish or commit them.
+"""
+import json
+import random
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_real as E  # noqa: E402
+import false_alarms as F  # noqa: E402
+
+RUNS = ["v8", "v8_seed1", "v9", "v9_seed1"]
+CANDS = E.REAL / "unlabelled_candidates.json"
+VERDICTS = E.REAL / "unlabelled_verdicts.txt"
+OUT = E.REAL / "unlabelled_plates.json"
+SHEETS = E.ROOT / "figures/unlabelled"
+SIDE, COLS, ROWS = 260, 6, 4
+
+
+def iou(a, b, shared):
+    return float(shared.box_iou(shared.corners_to_boxes(torch.from_numpy(np.float32(a))[None]),
+                                shared.corners_to_boxes(torch.from_numpy(np.float32(b))[None]))[0, 0])
+
+
+def frames():
+    """Yields (shared, frame key, image tensor, labels, {run: detections}) for dev + dev_mixed OURS frames."""
+    shared, classes = E.load_version("regular")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    nets = {r: E.load_model(classes["model1_aug"], r, "model1_aug", device) for r in RUNS}
+    for split in ("dev", "dev_mixed"):
+        for g in E.SPLITS[split]:
+            names = iter(Path(p).stem for p in shared.ArmorDataset(str(E.REAL / g)).images)
+            for images, labels in shared.make_loader(str(E.REAL / g), batch_size=16):
+                with torch.no_grad():
+                    found = {r: n.decode(n(images.to(device)), 0.02) for r, n in nets.items()}
+                for b, (x, gt) in enumerate(zip(images, labels)):
+                    key = f"{g}/{next(names)}"
+                    if E.only_ours(gt):
+                        yield shared, key, x, gt, {r: found[r][b] for r in RUNS}
+
+
+def to_bgr(x):
+    return cv2.cvtColor((x.permute(1, 2, 0).numpy() * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+
+
+def draw_sheets(cells, prefix):
+    SHEETS.mkdir(parents=True, exist_ok=True)
+    for old in SHEETS.glob(f"{prefix}_*.jpg"):
+        old.unlink()
+    n = COLS * ROWS
+    for page in range(-(-len(cells) // n)):
+        part = cells[page * n:(page + 1) * n]
+        part += [np.full_like(part[0], 255)] * (-len(part) % COLS)
+        out = SHEETS / f"{prefix}_{page + 1}.jpg"
+        cv2.imwrite(str(out), np.vstack([np.hstack(part[i:i + COLS]) for i in range(0, len(part), COLS)]),
+                    [cv2.IMWRITE_JPEG_QUALITY, 90])
+    print(f"wrote {-(-len(cells) // n)} sheets {SHEETS.relative_to(E.ROOT)}/{prefix}_<n>.jpg")
+
+
+def cell(img, q, gt, title, frame_col=(255, 255, 255)):
+    F.SIDE = SIDE
+    body = F.cut_out(img, np.float32(q), gt, set(range(len(gt))))
+    top = np.full((24, SIDE, 3), 255, np.uint8)
+    cv2.putText(top, title, (4, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (20, 20, 20), 1, cv2.LINE_AA)
+    c = np.vstack([top, body])
+    c = cv2.copyMakeBorder(c, 3, 3, 3, 3, cv2.BORDER_CONSTANT, value=frame_col)
+    return cv2.copyMakeBorder(c, 0, 6, 0, 6, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+
+
+def collect():
+    cands = []
+    for shared, key, x, gt, dets in frames():
+        here = []
+        for run, det in dets.items():
+            for d in F.false_alarms(shared, det, gt)[0]:
+                q = det["corners"][d].cpu().numpy()
+                same = [c for c in here if iou(c["quad"], q, shared) > 0.3]
+                if same:
+                    same[0]["runs"].append(run)
+                else:
+                    here.append(dict(frame=key, quad=q.round(2).tolist(), runs=[run]))
+        cands += here
+    random.Random(0).shuffle(cands)
+    for i, c in enumerate(cands, 1):
+        c["id"] = i
+    CANDS.write_text(json.dumps(cands, indent=1))
+    print(f"{len(cands)} candidates -> {CANDS.relative_to(E.ROOT)}")
+    for r in RUNS:
+        print(f"  {r}: {sum(r in c['runs'] for c in cands)}")
+    draw(cands, "cand", lambda c: f"{c['id']}", lambda c: (255, 255, 255))
+
+
+def draw(cands, prefix, title, colour):
+    by_frame = {}
+    for c in cands:
+        by_frame.setdefault(c["frame"], []).append(c)
+    cells = {}
+    for shared, key, x, gt, _ in frames():
+        if key in by_frame:
+            img = to_bgr(x)
+            for c in by_frame[key]:
+                cells[c["id"]] = cell(img, c["quad"], gt, title(c), colour(c))
+    draw_sheets([cells[c["id"]] for c in cands], prefix)
+
+
+def decide():
+    cands = json.loads(CANDS.read_text())
+    verdict = {}
+    for line in VERDICTS.read_text().splitlines():
+        parts = line.split("#")[0].split()
+        if len(parts) >= 2:
+            verdict[int(parts[0])] = parts[1] == "plate"
+    plates = {}
+    for c in cands:
+        c["plate"] = verdict.get(c["id"], False)
+        if c["plate"]:
+            plates.setdefault(c["frame"], []).append(c["quad"])
+    OUT.write_text(json.dumps(plates, indent=1))
+    n = sum(c["plate"] for c in cands)
+    print(f"{n} of {len(cands)} candidates are unlabelled plates, in {len(plates)} frames -> {OUT.relative_to(E.ROOT)}")
+    for r in RUNS:
+        mine = [c for c in cands if r in c["runs"]]
+        print(f"  {r}: {sum(c['plate'] for c in mine)} of its {len(mine)} false alarms")
+    draw(cands, "review", lambda c: f"{c['id']} {'PLATE' if c['plate'] else 'no'}",
+         lambda c: (60, 200, 60) if c["plate"] else (200, 200, 200))
+
+
+if __name__ == "__main__":
+    {"collect": collect, "decide": decide}[sys.argv[1]]()

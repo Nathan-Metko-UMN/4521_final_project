@@ -928,6 +928,38 @@ allow. The average AP barely moves: the larger frame trades false alarms for fou
 than being better overall. The same rule will be applied once more to version 9 at 640, since
 version 9 is meant to cut false alarms; that is decided here, before version 9 is scored.
 
+## Unlabelled plates in the development footage (plan written 2026-12-15, before re-scoring)
+
+**Why.** `tools/false_alarms.py` draws the false alarms version 9 has and version 8 does not
+(77 after leaving out floor reflections). Looking at them, the user saw that most are **real armor
+plates the labels leave out**, mostly a robot's second plate seen almost edge-on. In 74 of those 77
+frames version 9 found the labelled plate as well. So part of version 9's "extra false alarms" is
+version 9 finding plates. This was noticed **after** version 9 was scored and rejected, so
+everything below is a change made after seeing a result, and is reported as one.
+
+**What changes.** Only the development footage (dev, dev_mixed). The test footage and the label
+files are not touched. A separate list, `data/real/robot_cameras/unlabelled_plates.json`, holds
+real plates the labels leave out. With `tools/eval_real.py score --unlabelled`, a box on one of
+them (IoU at least 0.2, as for ignored plates) counts neither as found nor as a false alarm. The
+frames stay in the OURS count, and "plates found" does not change, because these plates are not
+added as plates to find. Results are kept under `dev+unl` and `dev_mixed+unl`; the old numbers stay.
+
+**How the list is made** (`tools/unlabelled_plates.py`):
+1. Candidates: every false alarm above 0.5 of all four runs (v8, v8_seed1, v9, v9_seed1) on the
+   development OURS frames, merged when two overlap (IoU over 0.3) in the same frame.
+2. They are shuffled and drawn with only a number (`figures/unlabelled/cand_<n>.jpg`, real frames,
+   never committed), so whoever judges them cannot tell which model found which.
+3. Claude marks each one `plate` (clearly an armor plate: two light bars with a panel between, or
+   an unlit plate, any colour or number, including other robots' types) or `no`. **Unsure counts
+   as no.** The marks go in `data/real/robot_cameras/unlabelled_verdicts.txt`; the review sheets
+   (`figures/unlabelled/review_<n>.jpg`) show them so the user can overturn any.
+4. Score v8, v8_seed1, v9 and v9_seed1 again with `--unlabelled`.
+
+**Rule, written before re-scoring.** The same three measures as version 9's rule, with version 8's
+numbers recomputed under the new list (mean of two runs, dev + dev_mixed, OURS, confidence 0.5).
+Version 9 replaces version 8 only if its average AP is at least version 8's minus 0.01, it finds
+more plates than version 8, and it has no more false alarms than version 8 (rounded up).
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.

@@ -37,6 +37,9 @@ are scored once.
 Since 2026-12-14 the main score is "OURS": only images where every labelled plate is one of
 our three types. Images that also show a 2, 4, base or other plate are left out, because
 unlabelled plates of other robots there count as false alarms. "ALL" is still reported.
+--unlabelled (2026-12-15, development footage only): boxes on real plates that the labels leave
+out (data/real/robot_cameras/unlabelled_plates.json, made by tools/unlabelled_plates.py) count
+neither as found nor as false alarms. Results are kept under "<split>+unl".
 Every scoring run is added to real_eval_log.csv, so the number of looks is on record.
 """
 import argparse
@@ -168,10 +171,12 @@ def only_ours(gt):
     return bool((gt[:, 1] >= 0).all())
 
 
-def match_frame(shared, det, gt):
+def match_frame(shared, det, gt, unlabelled=()):
     """Returns (detections, plates) for one frame. detections: (score, is_hit) without
-    those on ignored plates; plates: one dict per tested plate, hit = matching score."""
+    those on ignored plates or on the unlabelled plates given (corner quads);
+    plates: one dict per tested plate, hit = matching score."""
     boxes = shared.corners_to_boxes
+    extra = boxes(torch.tensor(unlabelled, dtype=torch.float32).reshape(-1, 4, 2)) if len(unlabelled) else None
     dc, gc = det["corners"].cpu(), gt[:, 2:].reshape(-1, 4, 2)
     tested = gt[:, 1] >= 0
     iou = shared.box_iou(boxes(dc), boxes(gc)) if len(dc) and len(gc) else torch.zeros(len(dc), len(gc))
@@ -185,7 +190,8 @@ def match_frame(shared, det, gt):
                              type_ok=int(det["type"][d]) == int(gt[g, 1]),
                              corner_err=(dc[d] - gc[g]).norm(dim=1).numpy())
             dets.append((float(det["score"][d]), True))
-        elif not any(not tested[g] and iou[d, g] >= 0.2 for g in range(len(gc))):
+        elif not any(not tested[g] and iou[d, g] >= 0.2 for g in range(len(gc))) and not (
+                extra is not None and float(shared.box_iou(boxes(dc[d:d + 1]), extra).max()) >= 0.2):
             dets.append((float(det["score"][d]), False))
     out = []
     for g in range(len(gc)):
@@ -221,11 +227,18 @@ def summarise(dets, plates, th):
                 by_type={n: r([p for p in plates if p["type"] == c]) for c, n in ((0, "sentry"), (1, "1"), (2, "3"))})
 
 
-def score(version, run, split, names, thresholds, size=416):
+def score(version, run, split, names, thresholds, size=416, unlabelled=False):
     """size: the square the frames are letterboxed to (the models were trained at 416). Results of
-    another size are kept under "<split>@<size>"; plate widths for by_size are then at that size."""
+    another size are kept under "<split>@<size>"; plate widths for by_size are then at that size.
+    unlabelled: also skip boxes on the unlabelled real plates of the development footage."""
     shared, classes = load_version(version)
     tag = split if size == 416 else f"{split}@{size}"
+    extra = {}
+    if unlabelled:
+        if size != 416 or split not in ("dev", "dev_mixed"):
+            sys.exit("--unlabelled is only for dev / dev_mixed at size 416")
+        extra = json.loads((REAL / "unlabelled_plates.json").read_text())
+        tag += "+unl"
 
     def loader(root):
         if size == 416:
@@ -241,11 +254,12 @@ def score(version, run, split, names, thresholds, size=416):
         ours = ([], [])                                  # only images where every labelled plate is one of ours
         for g in SPLITS[split]:
             D[g], P[g] = [], []
+            frames = iter(Path(f).stem for f in shared.ArmorDataset(str(REAL / g)).images)
             for imgs, gts in loader(str(REAL / g)):
                 with torch.no_grad():
                     dets = model.decode(model(imgs.to(device)), 0.02)
                 for det, gt in zip(dets, gts):
-                    d, p = match_frame(shared, det, gt)
+                    d, p = match_frame(shared, det, gt, extra.get(f"{g}/{next(frames)}", ()))
                     D[g] += d
                     P[g] += p
                     if only_ours(gt):
@@ -341,6 +355,7 @@ def main():
     p.add_argument("--thresh", type=float, nargs="+", default=[0.5, 0.3])
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--size", type=int, default=416, help="score: letterbox frames to this size (multiple of 32)")
+    p.add_argument("--unlabelled", action="store_true", help="score: dev footage, skip boxes on unlabelled real plates")
     a = p.parse_args()
     a.run = a.run or a.version
     if a.action == "convert":
@@ -348,7 +363,7 @@ def main():
     elif a.action == "convert_rmcv":
         convert_rmcv()
     elif a.action == "score":
-        score(a.version, a.run, a.split, a.models, a.thresh, a.size)
+        score(a.version, a.run, a.split, a.models, a.thresh, a.size, a.unlabelled)
     elif a.action == "classes":
         class_sheet(a.src, a.out)
     else:
