@@ -12,8 +12,9 @@ A v9 false alarm is "new" if the v8 run of the same seed has no false alarm over
 in that frame.
 
 Where it is: the nearest labelled plate in the frame, and the false alarm's centre relative to it in
-plate widths (right +, down +). On the sheets: thin white = labels, red = the false alarm, with its
-predicted colour / number / score; the cut-out is 4 false-alarm widths across (at least 90 px).
+plate widths (right +, down +). On the sheets: red = the false alarm, with its predicted colour /
+number / score; labelled plates are green if the same run found them, yellow if it missed them, grey
+if the plate is not ours (ignored); the cut-out is 4 false-alarm widths across (at least 90 px).
 The sheets show real frames: do not publish or commit them.
 """
 import sys
@@ -38,20 +39,23 @@ REFLECTIONS = {("v9_seed1", "000638"), ("v9", "000825"), ("v9", "001017"), ("v9_
 
 
 def false_alarms(shared, det, gt):
-    """Indices of detections above TH that eval_real.match_frame counts as false alarms."""
+    """(indices of detections above TH that eval_real.match_frame counts as false alarms,
+    indices of labelled plates found by a detection above TH)."""
     boxes = shared.corners_to_boxes
     dc, gc = det["corners"].cpu(), gt[:, 2:].reshape(-1, 4, 2)
     tested = gt[:, 1] >= 0
     iou = shared.box_iou(boxes(dc), boxes(gc)) if len(dc) and len(gc) else torch.zeros(len(dc), len(gc))
-    used, out = set(), []
+    used, out, found = set(), [], set()
     for d in det["score"].argsort(descending=True).tolist():
         cand = [(float(iou[d, g]), g) for g in range(len(gc)) if tested[g] and g not in used and iou[d, g] >= 0.5]
         if cand:
             used.add(max(cand)[1])
+            if float(det["score"][d]) > TH:
+                found.add(max(cand)[1])
         elif not any(not tested[g] and iou[d, g] >= 0.2 for g in range(len(gc))):
             if float(det["score"][d]) > TH:
                 out.append(d)
-    return out
+    return out, found
 
 
 def where(q, gt):
@@ -85,20 +89,25 @@ def place(dist):
     return "far from any plate"
 
 
-def cut_out(img, q, gt):
+def label_colours(gt, found):
+    return [(150, 150, 150) if gt[g, 1] < 0 else (60, 220, 60) if g in found else (0, 230, 255) for g in range(len(gt))]
+
+
+def cut_out(img, q, gt, found):
     """Close-up 8 false-alarm widths across (at least 120 px), above the whole frame shrunk to SIDE."""
     c = q.mean(0)
     r = max(60.0, 4.0 * float(np.ptp(q, 0).max()))
     m = np.float32([[SIDE / (2 * r), 0, (r - c[0]) * SIDE / (2 * r)], [0, SIDE / (2 * r), (r - c[1]) * SIDE / (2 * r)]])
     cut = cv2.warpAffine(img, m, (SIDE, SIDE), flags=cv2.INTER_CUBIC)
     at = lambda p: (p @ m[:, :2].T + m[:, 2]).round().astype(np.int32)
-    for p in gt[:, 2:].reshape(-1, 4, 2).numpy():
-        cv2.polylines(cut, [at(p)], True, (255, 255, 255), 1, cv2.LINE_AA)
+    cols = label_colours(gt, found)
+    for p, col in zip(gt[:, 2:].reshape(-1, 4, 2).numpy(), cols):
+        cv2.polylines(cut, [at(p)], True, col, 2, cv2.LINE_AA)
     cv2.polylines(cut, [at(q)], True, (40, 40, 255), 2, cv2.LINE_AA)
     k = SIDE / img.shape[1]
     whole = cv2.resize(img, (SIDE, round(img.shape[0] * k)), interpolation=cv2.INTER_AREA)
-    for p in gt[:, 2:].reshape(-1, 4, 2).numpy():
-        cv2.polylines(whole, [(p * k).round().astype(np.int32)], True, (255, 255, 255), 1, cv2.LINE_AA)
+    for p, col in zip(gt[:, 2:].reshape(-1, 4, 2).numpy(), cols):
+        cv2.polylines(whole, [(p * k).round().astype(np.int32)], True, col, 2, cv2.LINE_AA)
     x0, y0 = (q.min(0) * k).astype(int) - 6
     x1, y1 = (q.max(0) * k).astype(int) + 6
     cv2.rectangle(whole, (x0, y0), (x1, y1), (40, 40, 255), 2, cv2.LINE_AA)
@@ -125,7 +134,8 @@ def main():
                     img = None
                     for run in runs:
                         det = found[run][b]
-                        for d in false_alarms(shared, det, gt):
+                        bad, hit = false_alarms(shared, det, gt)
+                        for d in bad:
                             q = det["corners"][d].cpu().numpy()
                             if img is None:
                                 img = cv2.cvtColor((x.permute(1, 2, 0).numpy() * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
@@ -133,7 +143,8 @@ def main():
                             fas[run].append(dict(frame=f"{g}/{name}", group=g, q=q, score=float(det["score"][d]),
                                                  colour=("blue", "red", "unlit")[int(det["color"][d])],
                                                  type=shared.TYPE_NAMES[int(det["type"][d])], width=E.plate_width(q),
-                                                 dist=dist, place=place(dist), cut=cut_out(img, q, gt)))
+                                                 dist=dist, place=place(dist), cut=cut_out(img, q, gt, hit),
+                                                 missed=int(sum(gt[g, 1] >= 0 and g not in hit for g in range(len(gt))))))
 
     for old, new in PAIRS:
         for f in fas[new]:
@@ -159,7 +170,8 @@ def main():
                   key=lambda f: (f["place"], f["frame"], f["run"]))
     if "--no-reflections" in sys.argv:
         show = [f for f in show if (f["run"], f["frame"][-6:]) not in REFLECTIONS]
-    print(f"\nsheets: {len(show)} new v9 false alarms")
+    print(f"\nsheets: {len(show)} new v9 false alarms; in {sum(f['missed'] > 0 for f in show)} of them the same run "
+          f"also missed a labelled plate in that frame")
     out_dir = E.ROOT / "figures/examples"
     out_dir.mkdir(parents=True, exist_ok=True)
     n = COLS * ROWS
