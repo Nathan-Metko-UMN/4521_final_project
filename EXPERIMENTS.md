@@ -886,6 +886,21 @@ its average AP is at most 0.01 below 416's, it finds more real plates, and it ha
 alarms. If both pass, the one finding more plates wins. The chosen size is then used for every
 model (v8, v9, fine-tuned) on the test footage, with 416 also reported. Speed at each size is noted.
 
+**Result (2026-12-15).** v8, mean of the two runs, dev + dev_mixed, OURS, confidence 0.5 (416 gives
+exactly the earlier numbers, so `--size` changes nothing at the default):
+
+| Size | Average AP | Real plates found | False alarms |
+|---|---|---|---|
+| 416 | 0.939 | 89.5% | 51.5 |
+| 512 | 0.942 | 92.8% | 71 |
+| 640 | 0.941 | 95.2% | 83.5 |
+
+**Decision: stay at 416.** Both larger sizes find many more plates (640 finds about as many as the
+best open-source model on dev, 94.3%), but each brings more false alarms, which the rule does not
+allow. The average AP barely moves: the larger frame trades false alarms for found plates rather
+than being better overall. The same rule will be applied once more to version 9 at 640, since
+version 9 is meant to cut false alarms; that is decided here, before version 9 is scored.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
