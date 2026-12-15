@@ -35,6 +35,8 @@ def main():
     p.add_argument("--run", help="folder under runs/ for the checkpoints (default: the version name)")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--seed", type=int, default=0, help="random seed for the starting weights and batch order")
+    p.add_argument("--lr", type=float, default=1e-3, help="highest learning rate; it rises over the first epoch, then falls to 0")
+    p.add_argument("--init", help="start from these saved weights instead of random ones (to train a finished model further)")
     p.add_argument("--overfit-only", action="store_true", help="only run the one-batch bug check")
     args = p.parse_args()
 
@@ -64,6 +66,9 @@ def main():
     for name in args.models:
         torch.manual_seed(args.seed)
         model = classes[name]().to(device)
+        if args.init:
+            model.load_state_dict(torch.load(ROOT / args.init, map_location=device))
+            print("starting from", args.init, flush=True)
         print(f"\n=== {args.version} {name} ===", flush=True)
         if args.overfit_only:
             shared.overfit_one_batch(model, val_loader, device)
@@ -75,7 +80,7 @@ def main():
             from model1_aug import make_train_loader
             loader = make_train_loader([str(ROOT / f) for f in args.train], batch_size=args.batch, tilt=args.tilt)
         history = shared.train(model, loader, val_loader, device, epochs=args.epochs,
-                               lr=1e-3, ckpt=ckpt, **(dict(patience=args.patience) if args.patience else {}))
+                               lr=args.lr, ckpt=ckpt, **(dict(patience=args.patience) if args.patience else {}))
         minutes = (time.time() - t0) / 60
         model.load_state_dict(torch.load(ckpt, map_location=device))
         metrics, records = shared.evaluate(model, val_loader, device)
@@ -89,7 +94,7 @@ def main():
             by_size[f"{lo}-{hi}px"] = dict(n=len(sel), recall=sum(r["matched"] for r in sel) / max(len(sel), 1))
         print(json.dumps(metrics, indent=1), json.dumps(by_size), flush=True)
         (out / f"{name}_results.json").write_text(json.dumps(
-            dict(epochs=args.epochs, history=history, val_metrics=metrics, recall_by_size=by_size), indent=1))
+            dict(epochs=args.epochs, lr=args.lr, init=args.init, history=history, val_metrics=metrics, recall_by_size=by_size), indent=1))
 
 
 if __name__ == "__main__":
