@@ -338,6 +338,18 @@ still finds 37% of the plates (version 6: 25%), mostly calling them sentry. On r
 of its false alarms are plates nobody labelled, the rest mostly reflections on the floor, rows of
 lamps and the gap between two plates.
 
+## Version 7, trained further (2026-12-14, on MSI)
+
+Both version 7 models were still improving at epoch 40, when the learning rate had fallen to 0.
+Each is trained 20 more epochs on the same images, starting from its saved weights, at three highest
+learning rates: 0.0001, 0.0003 and 0.001 (version 7 used 0.001). The rate rises over the first epoch
+and falls to 0 again. Early stop as before. `msi/continue.sbatch`.
+
+**Rule, written before training.** The learning rate is chosen by the lowest synthetic validation
+loss, averaged over both models (version 7 ended at 1.294 and 1.290 on the same images). Real
+footage is scored only for that rate. It replaces version 7 only if the real average AP of the two
+is at least 0.952 (0.942 + 0.01).
+
 ## Version 8: plates without our icons, lamps, plate-free images (2026-12-14)
 
 Same network and training as version 7. The images change:
