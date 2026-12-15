@@ -58,7 +58,7 @@ VIDEOS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".wmv"}
 DRAW_BGR = {"blue": (255, 150, 40), "red": (70, 70, 255), "grey": (200, 200, 200)}
 WINDOW = "Armor plates"
 OUT = ROOT / "detections"
-DEFAULT_RUN = {"1_aug": "v6", "1_large": "v6", "1": "v4", "2": "v4"}
+DEFAULT_RUN = {"1_aug": "v7", "1_large": "v6", "1": "v4", "2": "v4"}
 ROI_BGR, MIN_ROI = (90, 220, 90), 16                          # outline colour; smaller drags (a click) are ignored
 
 

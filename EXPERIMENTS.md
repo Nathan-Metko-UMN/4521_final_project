@@ -319,6 +319,49 @@ current model only if all three hold (`tools/check_weak_spots.py`):
 | Real plates tilted more than 20 degrees, found | 64.8% | at least 70% |
 | Very dark synthetic images, AP | 0.922 | higher than 0.922 |
 
+**Result: accepted.** `detect.py` now uses `runs/v7` by default.
+
+| Two runs, average | Current model (version 6) | Version 7 | Needed |
+|---|---|---|---|
+| Real footage, average AP | 0.920 | **0.942** (0.937, 0.946) | at least 0.900 |
+| Real plates tilted more than 20 degrees, found | 64.8% | **85.0%** | at least 70% |
+| Very dark synthetic images, AP | 0.922 | **0.974** | higher than 0.922 |
+
+Also: plates found 85% to 91%, false alarms on real footage about the same (106 to 104), red plates
+called blue 25 to 10. Neither run stopped early: both kept improving until epoch 40.
+
+Not known: which of the three changes (very dark images, tilt, 40 instead of 10 epochs) did it.
+`v6_long` (version 6 images, 40 epochs) answers part of that.
+
+A weak spot found afterwards (`tools/check_false_alarms.py`): with the icon painted over, version 7
+still finds 37% of the plates (version 6: 25%), mostly calling them sentry. On real footage a third
+of its false alarms are plates nobody labelled, the rest mostly reflections on the floor, rows of
+lamps and the gap between two plates.
+
+## Version 8: plates without our icons, lamps, plate-free images (2026-12-14)
+
+Same network and training as version 7. The images change:
+
+- **Icons**: 15% of the robots (14 px or larger) carry plates with no icon or another number or
+  letter, without a label. Two light bars alone must no longer be enough.
+- **Lamp rows** on 30% of images: even, uneven or shrinking with distance, at any angle. No label.
+- **No motion blur at low exposure** (a short exposure has no time for it).
+- **Nearly black images**: 2,000 where only the lights show.
+- **2,000 images without any plate**, picked from 20,000 because they fooled version 7.
+
+Total 26,000 training images (version 7: 24,000). Floor reflections were left out on purpose: the
+real arena has no shiny floor.
+
+**Rule, written before training.** Two runs. Version 8 replaces version 7 only if all three hold:
+
+| Two runs, average | Version 7 | Needed |
+|---|---|---|
+| Real footage, average AP | 0.942 | at least 0.922 (not clearly worse) |
+| Real false alarms (confidence 0.5) | 104 | at most 90 |
+| Plates still found with the icon painted over | 36.6% | at most 18% (half) |
+
+The icon test paints plates over itself; it does not use the generator's option.
+
 ## Timeline (2026-12-13)
 
 | Commit | What |

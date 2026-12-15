@@ -66,7 +66,8 @@ def main():
                     if k and hit[k, i]:
                         said[shared.TYPE_NAMES[int(det["type"][int(iou.argmax())])]] += 1
         boxes = images = 0
-        for x, _ in shared.make_loader(str(E.ROOT / "data/synth8_noplate_test/val"), batch_size=32):
+        empty = E.ROOT / "data/synth8_noplate_test/val"
+        for x, _ in shared.make_loader(str(empty), batch_size=32) if (empty / "images").exists() else []:
             with torch.no_grad():
                 n = [len(d["score"]) for d in net.decode(net(x.to(device)), 0.5)]
             boxes, images = boxes + sum(n), images + len(n)
