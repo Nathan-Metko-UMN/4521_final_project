@@ -1174,6 +1174,23 @@ scored again with `--unlabelled` on dev + dev_mixed. The round 1 and round 2 res
 they were. Version 10 is compared with version 8 the same way as in round 2. The same caution applies:
 this comparison comes after seeing the earlier results, and which model to freeze is the user's call.
 
+**Result (2026-12-15).** Rows of `real_eval_log.csv` with `+unl` from 20:57 on 2026-12-15 (earlier
+`+unl` rows are rounds 1 and 2). The excused boxes now among each run's round 2 false alarms:
+v8 24 / 53, v8_seed1 24 / 50, v9 30 / 73, v9_seed1 29 / 71, v10 36 / 80, v10_seed1 31 / 91.
+
+| Two runs, average | Version 8 | Version 9 | Version 10 | Version 10 needs (against version 8) |
+|---|---|---|---|---|
+| Average AP | 0.953 | 0.968 | 0.969 | at least 0.943 |
+| Real plates found | 89.5% | 92.4% | 92.4% (94.0, 90.9) | more than 89.5% |
+| Real false alarms | 27.5 (29, 26) | 42.5 (43, 42) | **52 (44, 60)** | at most 27.5 |
+
+Per run, dev / dev_mixed AP and false alarms: v8 0.945 / 1, 0.960 / 28; v8_seed1 0.943 / 6, 0.963 / 20;
+v9 0.967 / 3, 0.981 / 40; v9_seed1 0.955 / 2, 0.970 / 40; v10 0.971 / 7, 0.975 / 37; v10_seed1 0.960 / 4,
+0.968 / 56. Plates found do not change (the list only excuses boxes).
+
+All three rounds agree: version 10 finds more plates than version 8 but raises about twice its false
+alarms, and fails. Version 8 stays. The round 3 list is the one `--unlabelled` uses from now on.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
