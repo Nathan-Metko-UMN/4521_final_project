@@ -1153,6 +1153,27 @@ said "no" to all 17 of these. Of the 17 the user did not name, the judge said pl
 10–15, 18–20) and no to 5 (9, 24, 42, 43, 55). So the eye-picks were too generous and the fresh judge
 matches the user wherever both judged.
 
+### Round 3: the user's corrections to the round 2 list (plan written 2026-12-15, before re-scoring)
+
+**Why.** The user looked at every round 2 candidate (`figures/unlabelled/plate_<n>.jpg` and
+`no_<n>.jpg`, with the judge's reason and no run names) and corrected the judge. The user knows the
+robots and the footage, so the user's call wins where the two differ.
+
+**The corrections** (round 2 candidate numbers, in `data/real/robot_cameras/unlabelled_verdicts_user.txt`;
+the judge's file `unlabelled_verdicts.txt` is unchanged, and `decide` now reads the user's file over it):
+- Real plates the judge called no: 10, 16, 18, 20, 33, 36, 48, 53, 59, 70, 75, 91, 107, 109, 112, 134, 162, 172.
+- 66 and 124: real plates. The two labels of taber_outside1/0053 sit about 60 px (in 416 px space)
+  below the robot, on the floor; the frames before and after are labelled correctly. A label error in
+  one frame, so the boxes on the robot are excused, but the two misplaced labels still count as missed.
+- A plate of a type we do not test: 17, 26, 63, 64, 69, 141, 142. Excused like a labelled plate with
+  type −1 (IoU ≥ 0.2), not a false alarm.
+- 82 and 140: the box is on the labelled plate itself. They stay "no", i.e. they still count as false alarms.
+
+**What.** `decide` (62 of 208 candidates now excused, in 61 frames); then v8, v9 and v10 (both seeds)
+scored again with `--unlabelled` on dev + dev_mixed. The round 1 and round 2 results above stay as
+they were. Version 10 is compared with version 8 the same way as in round 2. The same caution applies:
+this comparison comes after seeing the earlier results, and which model to freeze is the user's call.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.

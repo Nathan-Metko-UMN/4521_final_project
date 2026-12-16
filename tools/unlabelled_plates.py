@@ -6,6 +6,8 @@ Usage (from the project root):
     python tools/unlabelled_plates.py collect   # candidates + blind sheets figures/unlabelled/cand_<n>.jpg
     python tools/unlabelled_plates.py decide    # verdicts -> unlabelled_plates.json + figures/unlabelled/review_<n>.jpg
     python tools/unlabelled_plates.py agree     # how often this round's verdicts match round 1's
+    python tools/unlabelled_plates.py show      # judged plates and judged not-plates on separate sheets,
+                                                # with the judge's reason: figures/unlabelled/{plate,no}_<n>.jpg
 
 Round 1 (v8 and v9 only, judged by Claude) is kept as unlabelled_*_round1.* and
 figures/unlabelled/round1/. Round 2 (from 2026-12-15) adds v10 and has a fresh judge.
@@ -16,7 +18,8 @@ frame. They are shuffled (seed 0) and drawn with only a number, so the judge can
 found which. Writes data/real/robot_cameras/unlabelled_candidates.json.
 
 decide: reads data/real/robot_cameras/unlabelled_verdicts.txt, one line per candidate, "<number> plate"
-or "<number> no" (anything else, or a missing line, counts as no), and writes
+or "<number> no" (anything else, or a missing line, counts as no), then the user's corrections in
+unlabelled_verdicts_user.txt over it ("other" = a plate of a type we do not test, excused too), and writes
 data/real/robot_cameras/unlabelled_plates.json: {"<group>/<frame>": [[[x, y] x 4], ...]} in the
 416 x 416 letterboxed frame, as the models see it. eval_real.py score --unlabelled uses it.
 
@@ -38,6 +41,7 @@ import false_alarms as F  # noqa: E402
 RUNS = ["v8", "v8_seed1", "v9", "v9_seed1", "v10", "v10_seed1"]
 CANDS = E.REAL / "unlabelled_candidates.json"
 VERDICTS = E.REAL / "unlabelled_verdicts.txt"
+USER = E.REAL / "unlabelled_verdicts_user.txt"     # the user's corrections, applied over VERDICTS
 OUT = E.REAL / "unlabelled_plates.json"
 SHEETS = E.ROOT / "figures/unlabelled"
 SIDE, COLS, ROWS = 260, 6, 4
@@ -87,7 +91,8 @@ def cell(img, q, gt, title, frame_col=(255, 255, 255)):
     F.SIDE = SIDE
     body = F.cut_out(img, np.float32(q), gt, set(range(len(gt))))
     top = np.full((24, SIDE, 3), 255, np.uint8)
-    cv2.putText(top, title, (4, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (20, 20, 20), 1, cv2.LINE_AA)
+    cv2.putText(top, title, (4, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55 if len(title) < 20 else 0.42, (20, 20, 20), 1,
+                cv2.LINE_AA)
     c = np.vstack([top, body])
     c = cv2.copyMakeBorder(c, 3, 3, 3, 3, cv2.BORDER_CONSTANT, value=frame_col)
     return cv2.copyMakeBorder(c, 0, 6, 0, 6, cv2.BORDER_CONSTANT, value=(255, 255, 255))
@@ -129,13 +134,21 @@ def draw(cands, prefix, title, colour):
     draw_sheets([cells[c["id"]] for c in cands], prefix)
 
 
+def read_verdicts():
+    """{id: "plate" | "other" | "no"}: the judge's verdicts, then the user's corrections over them."""
+    verdict = {}
+    for f in (VERDICTS, USER):
+        if f.exists():
+            for line in f.read_text().splitlines():
+                parts = line.split("#")[0].split()
+                if len(parts) >= 2:
+                    verdict[int(parts[0])] = parts[1] if parts[1] in ("plate", "other") else "no"
+    return verdict
+
+
 def decide():
     cands = json.loads(CANDS.read_text())
-    verdict = {}
-    for line in VERDICTS.read_text().splitlines():
-        parts = line.split("#")[0].split()
-        if len(parts) >= 2:
-            verdict[int(parts[0])] = parts[1] == "plate"
+    verdict = {k: v != "no" for k, v in read_verdicts().items()}   # "other" plates are excused too
     plates = {}
     for c in cands:
         c["plate"] = verdict.get(c["id"], False)
@@ -149,6 +162,23 @@ def decide():
         print(f"  {r}: {sum(c['plate'] for c in mine)} of its {len(mine)} false alarms")
     draw(cands, "review", lambda c: f"{c['id']} {'PLATE' if c['plate'] else 'no'}",
          lambda c: (60, 200, 60) if c["plate"] else (200, 200, 200))
+
+
+def show():
+    cands = json.loads(CANDS.read_text())
+    verdict, reason = {}, {}
+    for line in VERDICTS.read_text().splitlines():
+        body, _, why = line.partition("#")
+        parts = body.split()
+        if len(parts) >= 2:
+            verdict[int(parts[0])] = parts[1] == "plate"
+            reason[int(parts[0])] = why.strip()
+    for c in cands:
+        c["plate"] = verdict.get(c["id"], False)
+    for kind, want, col in (("plate", True, (60, 200, 60)), ("no", False, (200, 200, 200))):
+        part = [c for c in cands if c["plate"] == want]
+        print(f"{kind}: {len(part)}")
+        draw(part, kind, lambda c: f"{c['id']} {reason.get(c['id'], '')}"[:34], lambda c, col=col: col)
 
 
 def agree():
@@ -181,4 +211,4 @@ def agree():
 
 
 if __name__ == "__main__":
-    {"collect": collect, "decide": decide, "agree": agree}[sys.argv[1]]()
+    {"collect": collect, "decide": decide, "agree": agree, "show": show}[sys.argv[1]]()
