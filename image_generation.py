@@ -108,7 +108,7 @@ FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", 
 EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty", "icons",
                   "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30",     # version 9
                   "unlit10", "readable",                                           # version 10
-                  "near", "teamlights", "colourglow", "clutter"]                   # version 11 (proposed)
+                  "near", "teamlights", "colourglow", "clutter", "x5"]             # version 11 (proposed)
 MODULES = ["lightbar", "rfid", "muzzle"]                    # referee-system lights, tools/render_lights.py
 LIGHTS_DIR = "renders_lights"                                # their renders, next to renders_raw
 STEEP_SHARE = {25: 0.06, 35: 0.06, 45: 0.06}                # camera looking down steeply (version 9 "steep")
@@ -209,7 +209,7 @@ def add_light(canvas, mask, bgr, gain, sigma):
 def add_distractors(canvas, rng):
     """Lights that are not armor plates. They get no label."""
     hues = [(0.07, 0.1, 1.0), (1.0, 0.5, 0.12), (0.15, 1.0, 0.1), (1.0, 1.0, 1.0), (1.0, 0.2, 0.8)]
-    for _ in range(int(rng.choice([0, 1, 2, 3, 5], p=[0.3, 0.25, 0.2, 0.15, 0.1]))):
+    for _ in range(int(rng.choice([0, 1, 2, 3, 5], p=[0.3, 0.25, 0.2, 0.15, 0.1])) * _shared.get("busy", 1)):
         kind = rng.choice(["dot", "bar", "strip", "lamp"], p=[0.35, 0.3, 0.2, 0.15])
         x, y = rng.uniform(0, SIZE, 2)
         hue = hues[int(rng.choice(5, p=[0.35, 0.25, 0.15, 0.15, 0.10]))]
@@ -237,7 +237,7 @@ def add_distractors(canvas, rng):
 
 def add_lookalikes(canvas, rng):
     """Bright things that a careless model takes for a plate. They get no label."""
-    for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.45, 0.3, 0.15, 0.1]))):
+    for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.45, 0.3, 0.15, 0.1])) * _shared.get("busy", 1)):
         kind = rng.choice(["text", "cluster", "row"], p=[0.4, 0.4, 0.2])
         x, y = rng.uniform(0, SIZE, 2)
         hue = [(1.0, 1.0, 1.0), (0.07, 0.1, 1.0), (1.0, 0.5, 0.12), (0.2, 0.6, 1.0)][int(rng.choice(4, p=[0.4, 0.25, 0.25, 0.1]))]
@@ -269,7 +269,9 @@ def add_lookalikes(canvas, rng):
 
 def add_lamp_rows(canvas, rng):
     """One or two rows of lamps: LED strips, ceiling lights, bulbs. They get no label."""
-    for _ in range(int(rng.choice([1, 2], p=[0.75, 0.25]))):
+    rows = int(rng.choice([1, 2], p=[0.75, 0.25]))
+    busy = _shared.get("busy", 1)
+    for _ in range(rows if busy == 1 else int(round(rows * busy * 0.3))):     # "x5": always drawn, so 0.3 x rows x 5
         centre, angle = rng.uniform(0, SIZE, 2), np.radians(rng.normal(0, 35))
         along, across = np.array([np.cos(angle), np.sin(angle)]), np.array([-np.sin(angle), np.cos(angle)])
         h = log_uniform(rng, 2, 40)                          # lamp size across the row
@@ -409,7 +411,7 @@ def add_clutter(canvas, robot, unit, centres, light, rng, others):
         return np.float32([[x - a / 2, y - b / 2], [x + a / 2, y - b / 2], [x + a / 2, y + b / 2], [x - a / 2, y + b / 2]])
 
     out = []
-    for _ in range(int(rng.choice([1, 2, 3, 4, 6], p=[0.2, 0.25, 0.25, 0.15, 0.15]))):
+    for _ in range(int(rng.choice([1, 2, 3, 4, 6], p=[0.2, 0.25, 0.25, 0.15, 0.15])) * _shared.get("busy", 1)):
         kind = str(rng.choice(["panel", "bar", "stripes", "frame", "box", "cylinder", "gap"],
                               p=[0.18, 0.24, 0.2, 0.1, 0.1, 0.1, 0.08]))
         k1 = pick()
@@ -1151,6 +1153,7 @@ def make_image(i):
             bg_light = bg_light * 0.1
             plate_light = None if plate_light is None else plate_light * 0.1
     _shared["no_glow"] = "faint" in features
+    _shared["busy"] = 5 if "x5" in features else 1          # trial: 5 times the clutter and light distractors
     if "faint" in features:
         bars_look, bg_light, plate_light = "faint", bg_light / np.mean(bg_light), plate_light / np.mean(plate_light)
         black = "black" in features
@@ -1162,7 +1165,7 @@ def make_image(i):
         add_distractors(canvas, rng)
     if "lookalikes" in features:
         add_lookalikes(canvas, rng)
-    if "lamps" in features and rng.random() < 0.3:
+    if "lamps" in features and rng.random() < 0.3 * _shared["busy"]:
         add_lamp_rows(canvas, rng)
     if "balls" in features and rng.random() < 0.4:
         add_balls(canvas, plate_light if plate_light is not None else exposure, rng)
@@ -1266,7 +1269,7 @@ def main():
     if "v5" in args.features:
         args.features = VERSION_5
     if "v11" in args.features:                              # version 10 + near teamlights colourglow
-        args.features = VERSION_11 + [f for f in ("faint", "black", "empty") if f in args.features]
+        args.features = VERSION_11 + [f for f in ("faint", "black", "empty", "x5") if f in args.features]
     elif "v10" in args.features:                            # version 9 - unlit30 + unlit10 readable
         args.features = VERSION_10 + [f for f in ("faint", "black", "empty") if f in args.features]
     elif "v9" in args.features:                               # version 8's set (v6 shutter lamps icons) + version 9

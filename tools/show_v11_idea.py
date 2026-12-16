@@ -11,6 +11,7 @@ near.jpg (only for data made with "near", dropped): lights beside the plates.
 blue.jpg: close-ups of blue plates, version 10 (top) against the version 11 trial (bottom).
 """
 import json
+import os
 import random
 from pathlib import Path
 
@@ -18,8 +19,8 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-TRY, OLD = ROOT / "data/synth11_try", ROOT / "data/synth10/train"
-OUT = ROOT / "figures/synth11_try"
+TRY, OLD = ROOT / os.environ.get("TRY", "data/synth11_try"), ROOT / "data/synth10/train"
+OUT = ROOT / "figures" / Path(os.environ.get("TRY", "data/synth11_try")).name
 T = 300
 
 

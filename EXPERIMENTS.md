@@ -1304,6 +1304,11 @@ open-source detectors fire where ours do?"). New `--features`; `--features v11` 
     `figures/synth11_try/clutter.jpg` (12 robots zoomed in, plain and marked) and `whole_clutter.jpg`.
     These are synthetic images only.
   - Only the development footage was looked at to design this. None of the test footage was used.
+- `x5` (trial, the user's request): 5 times the clutter per robot (5–30) and 5 times the light
+  distractors (`distractors`, `lookalikes`, and lamp rows on every image instead of 30%). It is meant as
+  a large change to see what happens. Trial: `data/synth11x5_try` (300 images, seed 7,
+  `--features v11 x5`): 16 clutter shapes per image on average. Sheets: `figures/synth11x5_try`
+  (`TRY=data/synth11x5_try python tools/show_v11_idea.py`).
 
 ## Rules from here on
 
