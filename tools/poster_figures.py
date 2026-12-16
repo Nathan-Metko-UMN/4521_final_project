@@ -5,6 +5,7 @@ Usage (from the project root):
     .venv/Scripts/python.exe tools/poster_figures.py losses    # -> Report_Poster/figures/loss_model1.png, loss_model2.png
     .venv/Scripts/python.exe tools/poster_figures.py bars      # -> Report_Poster/figures/bars_synth_vs_real.png
     .venv/Scripts/python.exe tools/poster_figures.py confusion # -> Report_Poster/figures/confusion_{colour,type}_model{1,2}.png
+    .venv/Scripts/python.exe tools/poster_figures.py widths    # -> Report_Poster/figures/width_recall.png, width_corner.png
 Add a data version to draw from other runs, e.g. `measure v11` then `bars v11`: Model 1 = runs/v11 and
 v11_seed1, Model 2 = runs/v11_model2 and v11_model2_seed1 (both must exist). The default is v7.
 
@@ -251,8 +252,64 @@ def confusion():
                 print(f"  {m} {word:6s} true {n:6s} n={cnt:6.1f}  " + "  ".join(f"{v:5.1f}" for v in row))
 
 
+# ---- widths -----------------------------------------------------------------------------------
+WIDTH_EDGES = [0, 12, 16, 24, 32, 48, 64, 96, 10000]        # plate width in the 416 x 416 input
+LINES = {"Model 1": "#1757ac", "Model 2": "#b94a0c"}         # the "real" colours of the bar chart
+
+
+def widths():
+    """Recall and median corner error by plate width on real footage, the mean of the two runs.
+    The first bin starts at 0 because only 13 plates are under 8 px."""
+    plt = style()
+    real = json.loads(REAL_FILE.read_text())
+    bins = list(zip(WIDTH_EDGES, WIDTH_EDGES[1:]))
+    names = [f"< {b}" if a == 0 else f"{a}+" if b == 10000 else f"{a}-{b}" for a, b in bins]
+    res, n = {}, None
+    for m, runs in RUNS.items():
+        rec, err = [], []
+        for r in runs:
+            P = real[r]["per_plate"]
+            w = np.array([p["width"] for p in P])
+            idx = [[i for i in range(len(P)) if a <= w[i] < b] for a, b in bins]
+            n = [len(i) for i in idx]
+            rec.append([np.mean([P[i]["score"] > 0.5 for i in ii]) for ii in idx])
+            err.append([np.median([e for i in ii if P[i]["score"] > 0.5 for e in P[i]["corner_err"]]) for ii in idx])
+        res[m] = (np.mean(rec, 0), np.mean(err, 0))
+    x = np.arange(len(bins))
+    ticks = [f"{a}\nn={k}" for a, k in zip(names, n)]
+    OUT.mkdir(parents=True, exist_ok=True)
+    for which, ylabel, fname in ((0, "recall", "width_recall.png"),
+                                 (1, "median corner error (px)", "width_corner.png")):
+        fig, ax = plt.subplots(figsize=(900 / 72, 420 / 72))
+        for m, col in LINES.items():
+            ax.plot(x, res[m][which], color=col, lw=3, marker="o", ms=10, mec="white", mew=2, label=m, zorder=3)
+        if which == 0:
+            ax.set_ylim(0, 1.05)
+            ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+        else:
+            top = max(max(v[1]) for v in res.values())
+            ax.set_ylim(0, max(4.5, top * 1.15))
+            ax.axhline(3, color=INK2, lw=1.6, ls=(0, (4, 3)), zorder=2)
+            ax.text(-0.3, 3.08, "3 px (the PCK limit)", color=INK2, fontsize=19, va="bottom")
+        ax.set_xticks(x, ticks, fontsize=18)
+        ax.tick_params(axis="x", length=0, pad=8)
+        ax.set_xlim(-0.4, len(bins) - 0.6)
+        ax.set_xlabel("plate width (px, in the 416 x 416 input)")
+        ax.set_ylabel(ylabel)
+        ax.grid(axis="y", color=GRID, lw=1.2)
+        ax.set_axisbelow(True)
+        ax.legend(loc="lower right" if which == 0 else "upper left", ncol=2, fontsize=21, handlelength=1.8)
+        fig.subplots_adjust(left=0.1, right=0.98, top=0.96, bottom=0.27)
+        f = OUT / fname
+        fig.savefig(f)
+        plt.close(fig)
+        print("wrote", f)
+    for m, (r, e) in res.items():
+        print(f"  {m}: recall " + " ".join(f"{v:.2f}" for v in r) + "  | median err " + " ".join(f"{v:.2f}" for v in e))
+
+
 if __name__ == "__main__":
     missing = [r for r in sum(RUNS.values(), []) if not (ROOT / "runs" / r / f"{json_name(r)}_best.pt").exists()]
     if missing:
         sys.exit(f"not trained yet: {', '.join(missing)}")
-    {"measure": measure, "losses": losses, "bars": bars, "confusion": confusion}[sys.argv[1]]()
+    {"measure": measure, "losses": losses, "bars": bars, "confusion": confusion, "widths": widths}[sys.argv[1]]()

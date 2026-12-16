@@ -22,3 +22,6 @@ detections/
 
 # Upload for MSI (made by msi/pack.py)
 msi/*.tar
+
+# Real frames drawn for the poster (never commit real footage)
+Report_Poster/figures/real_frames/
