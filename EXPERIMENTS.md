@@ -1134,7 +1134,7 @@ other way. Real plates among each run's false alarms: v8 15 / 53, v8_seed1 14 / 
 v9_seed1 15 / 71, v10 24 / 80, v10_seed1 18 / 91. So version 10 does find more real plates the
 labels miss, but far fewer than the 34 picked by eye above.
 
-Scores with the round 2 list (rows of `real_eval_log.csv` with `+unl` from 18:50 on 2026-12-15;
+Scores with the round 2 list (rows of `real_eval_log.csv` with `+unl` from 20:19 on 2026-12-15;
 earlier `+unl` rows are round 1):
 
 | Two runs, average | Version 8 | Version 9 | Version 10 | Version 10 needs (against version 8) |
