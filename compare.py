@@ -25,7 +25,9 @@ Options:
     --deployed         open-source models use the threshold their own repository uses instead
     --no-trt           do not use TensorRT engines: ours on the graphics card with PyTorch, the
                        open-source models on the CPU with OpenVINO, as in tools/sota_compare.py
-    --device cpu       run our models on the CPU as well (implies --no-trt)
+    --device cpu       do not use the NVIDIA graphics card at all (implies --no-trt)
+    --ov gpu           where OpenVINO runs its networks: cpu, gpu (an Intel graphics chip), npu, or a device
+                       name such as GPU.1. Default: see "Without an NVIDIA card"
     --threads 4        processor threads for each open-source model (default: half the processor's
                        threads, shared out evenly, so the models do not fight over the same cores)
     --tile 640         width of one tile in pixels
@@ -50,6 +52,14 @@ interpolation), so our models get exactly the input they get everywhere else in 
 tiles still show the original frame; the bottom line says what the models were given. Two limits:
 a network trained on sharp 640 or 768 pictures now gets a softer, enlarged one, which it was not
 trained on; and a frame already smaller than --detail is not enlarged. --native gives the old way.
+
+Without an NVIDIA card (a laptop): every model runs through OpenVINO, ours included (our networks are
+converted when the program starts; the results differ from PyTorch only by rounding). If the PC has an
+Intel graphics chip, OpenVINO uses it and the tile says "OV GPU"; otherwise the processor, one thread
+per model so they do not fight over the cores. The first start on a graphics chip takes a minute or
+two while OpenVINO prepares each network; that is saved in runs/openvino_cache and later starts are
+quick. A network that cannot be loaded on the chip falls back to the processor and the start-up list
+says so. With an NVIDIA card nothing changes unless you pass --ov or --device cpu.
 
 TensorRT engines: `build` compiles each network for this graphics card (half precision) into
 runs/engines/<name>.engine, a few minutes per model, once. After that every model with an engine runs
@@ -113,12 +123,69 @@ DARK_TEXT = {"blue", "grey"}                                  # label text is bl
 WINDOW = "Compare models"
 BUILD_OURS = ["v8", "v10", "v8_model2", "v10_model2"]         # engines `build` makes for our runs if no --models is given
 SMALL_NETS = {"tiny_resnet", "mlp"}                           # number classifiers called once per plate: left on the CPU
-NET = dict(threads=4, trt="off", name="", used="CPU")         # how the next open-source network is loaded
+NET = dict(threads=4, trt="off", name="", used="CPU", device="CPU", why="", ours_ov=False)   # how the next network is loaded
+OV_CACHE = ROOT / "runs" / "openvino_cache"                   # networks prepared for a graphics chip, kept between starts
+
+
+def ov_device(wanted, cuda):
+    """Where OpenVINO should run. wanted: --ov as typed, or None = choose: with an NVIDIA card in use the
+    processor (as before); without one an Intel graphics chip if OpenVINO sees one, else the processor."""
+    if wanted:
+        return wanted.upper()
+    if cuda:
+        return "CPU"
+    try:
+        import openvino as ov
+        core = ov.Core()
+        for d in core.available_devices:
+            if d.startswith("GPU") and "intel" in core.get_property(d, "FULL_DEVICE_NAME").lower():
+                return d
+    except Exception:
+        pass
+    return "CPU"
+
+
+def ov_compile(model, small=False):
+    """An OpenVINO network ready to call, on NET["device"] (small ones always on the processor).
+    -> the network, and "CPU" or "OV <device>" for the tile. If the device refuses the network, the
+    processor is used and NET["why"] says so."""
+    import openvino as ov
+    core = ov.Core()
+    device = "CPU" if small else NET["device"]
+    if device != "CPU":
+        try:
+            OV_CACHE.mkdir(parents=True, exist_ok=True)
+            core.set_property({"CACHE_DIR": str(OV_CACHE)})
+            return core.compile_model(model, device, {"PERFORMANCE_HINT": "LATENCY"}), f"OV {device.split('.')[0]}"
+        except Exception as e:
+            NET["why"] = f"{device} could not load it, on the processor instead: {str(e).splitlines()[0][:90]}"
+    return core.compile_model(model, "CPU", {"PERFORMANCE_HINT": "LATENCY", "INFERENCE_NUM_THREADS": NET["threads"]}), "CPU"
+
+
+class OursOpenVINO:
+    """Stands in for one of our networks inside tools/sota_compare.py's Ours when there is no NVIDIA card:
+    OpenVINO computes the raw output, our own decode() turns it into plates as before."""
+
+    def __init__(self, net, size):
+        import warnings
+        import openvino as ov
+        self.net = net.cpu().float().eval()
+        with warnings.catch_warnings():                       # the conversion traces the network; PyTorch warns that tracing is old
+            warnings.simplefilter("ignore")
+            model = ov.convert_model(self.net, example_input=torch.zeros(1, 3, size, size))
+        model.reshape([1, 3, size, size])
+        self.run, self.used = ov_compile(model)
+
+    def __call__(self, x):
+        return torch.from_numpy(np.array(self.run(x.cpu().numpy())[0]))
+
+    def decode(self, raw, floor):
+        return self.net.decode(raw, floor)
 
 
 def compile_net(path):
-    """Replaces tools/sota_compare.py's compile_ov: the same OpenVINO network with a fixed number of
-    processor threads, or a TensorRT engine if one is wanted and possible. Nothing else changes."""
+    """Replaces tools/sota_compare.py's compile_ov: the same OpenVINO network on the device chosen for this
+    PC (see ov_compile), or a TensorRT engine if one is wanted and possible. Nothing else changes."""
     path = Path(path)
     engine = T.ENGINES / f"{NET['name']}.engine"
     possible = path.suffix == ".onnx" and path.stem not in SMALL_NETS
@@ -127,9 +194,14 @@ def compile_net(path):
         return T.LazyEngine(path, NET["name"])
     if path.stem not in SMALL_NETS:
         NET["why"] = "no engine built yet" if possible else "OpenVINO file only, no engine possible"
+    engine_note = NET["why"]
     import openvino as ov
-    core = ov.Core()
-    return core.compile_model(core.read_model(str(path)), "CPU", {"PERFORMANCE_HINT": "LATENCY", "INFERENCE_NUM_THREADS": NET["threads"]})
+    net, used = ov_compile(ov.Core().read_model(str(path)), small=path.stem in SMALL_NETS)
+    if path.stem not in SMALL_NETS:
+        NET["used"] = used
+        if NET["why"] == engine_note and NET["trt"] != "use":
+            NET["why"] = ""                                   # no engine was asked for: nothing to explain
+    return net
 
 
 S.compile_ov = compile_net
@@ -175,6 +247,13 @@ class Entry:
             if self.backend == "cuda" and (trt == "build" or (trt == "use" and (T.ENGINES / f"{name}.engine").exists())):
                 self.model.net = T.OursEngine(self.model.net, name, S.Ours.size)
                 self.backend = "TRT"
+            elif self.backend == "cpu" and NET["ours_ov"]:
+                NET["why"] = ""
+                try:
+                    self.model.net = OursOpenVINO(self.model.net, S.Ours.size)
+                    self.backend, self.why = self.model.net.used, NET["why"]
+                except Exception as e:                        # OpenVINO missing or the conversion failed: PyTorch as before
+                    self.why = f"OpenVINO not used: {str(e).splitlines()[0][:90]}"
             if name in LAB:
                 self.label = LAB[name][0]
             else:
@@ -364,8 +443,17 @@ class App:
     def __init__(self, args):
         self.args, self.conf = args, args.conf
         trt = "off" if args.no_trt or args.device == "cpu" or not torch.cuda.is_available() else "use"
-        on_cpu = sum(not is_ours(n) and not (trt == "use" and (T.ENGINES / f"{n}.engine").exists()) for n in args.models)
-        NET["threads"] = args.threads or max(2, (os.cpu_count() or 8) // 2 // max(on_cpu, 1))
+        cuda = torch.cuda.is_available() and args.device != "cpu"
+        NET["device"], NET["ours_ov"] = ov_device(args.ov, cuda), True
+        cores = os.cpu_count() or 8
+        if cuda:                                              # our models use the NVIDIA card: half the processor for the rest
+            on_cpu = sum(not is_ours(n) and not (trt == "use" and (T.ENGINES / f"{n}.engine").exists()) for n in args.models)
+            NET["threads"] = args.threads or max(2, cores // 2 // max(on_cpu, 1))
+        else:                                                 # everything on OpenVINO: share all the cores
+            NET["threads"] = args.threads or max(1, cores // max(len(args.models), 1))
+        if NET["device"] != "CPU":
+            print(f"OpenVINO device: {NET['device']}. The first start prepares each network for it (a minute or two); "
+                  "later starts are quick.", flush=True)
         sides = [x for x in map(input_side, args.models) if x]
         self.detail = None if args.native else (args.detail or min(sides, default=S.Ours.size))
         self.given = ""                                       # what the models were given, for the bottom line
@@ -376,6 +464,8 @@ class App:
             why = ""
             if trt == "use" and e.backend != "TRT":
                 why = f"  ({e.why})" if not e.ours else "  (no engine built yet)"
+            elif e.why and e.backend != "TRT" and e.why != "not a network":
+                why = f"  ({e.why})"
             size = S.INFO.get(e.name, ("", "the frame as it is"))[1] if not e.ours else f"{S.Ours.size}"
             print(f"  {e.name:20s} {how:16s} input {size:20s} {e.label}{why}" + (f"  (own threshold {e.own_conf})" if e.own_conf else ""))
         if self.detail:
@@ -571,6 +661,7 @@ def main():
     p.add_argument("--detail", type=int)
     p.add_argument("--native", action="store_true")
     p.add_argument("--device", choices=["auto", "cpu"], default="auto")
+    p.add_argument("--ov")
     p.add_argument("--threads", type=int)
     p.add_argument("--tile", type=int, default=640)
     p.add_argument("--every", type=int, default=1)

@@ -1660,3 +1660,26 @@ The user: "can you add the best lab models into here as well."
   to end with all nine tiles.
 - This is a viewing tool. Nothing here changes the project's frozen model or the poster, and the lab's test
   numbers are not used.
+
+## compare.py on a PC without an NVIDIA card (2026-12-16, 17:55, at the user's request)
+
+The user ran `compare.py` on their laptop (Intel Core Ultra 9 288V, Intel Arc 140V graphics, no NVIDIA card):
+1.3 frames per second, our five models about 750 ms each. They asked: "can you make this any faster on my laptop?"
+
+- Cause: without an NVIDIA card our models ran in plain PyTorch on the processor, five at once, each using
+  every core, on top of four OpenVINO networks. They were fighting over 8 cores.
+- Change (`compare.py` only): when our models are not on an NVIDIA card they now run through OpenVINO like
+  the open-source ones (converted from the PyTorch network at start-up, class `OursOpenVINO`). OpenVINO uses
+  an Intel graphics chip if it sees one (tile says "OV GPU"), else the processor with the cores shared out.
+  `--ov cpu|gpu|npu` picks the device by hand; `--device cpu` now means "do not use the NVIDIA card".
+  Networks prepared for a graphics chip are kept in `runs/openvino_cache`, so only the first start is slow.
+  With an NVIDIA card in use nothing changes.
+- Checked on the desktop, which also has an Intel graphics chip (UHD 770), with `--device cpu`:
+  - Our five models, OpenVINO against PyTorch on 20 synthetic pictures: on the processor identical (0.000 px,
+    score 0.0000); on the graphics chip the same plates on 20 of 20, corners within 0.12 px, scores within 0.006.
+  - All nine models at once on an 80-frame synthetic clip: processor only, the slowest model takes about
+    220 ms per frame; on the UHD 770 about 80 ms. The laptop's Arc 140V is a faster chip than the UHD 770,
+    but it has not been run there yet, so its speed is not known.
+- Also new: `tools/pack_compare.py` packs the weight files `compare.py` needs into three zips for a second
+  PC (they are not in git): our v8 and v10, the lab's three models, the four open-source defaults. Tested by
+  unpacking into a fresh clone and running all nine tiles.
