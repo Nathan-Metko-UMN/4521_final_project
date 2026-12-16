@@ -1230,6 +1230,23 @@ not change the synthetic-only result.
 on), with all earlier runs in the same table: v8, ft_v8, real_only, v10, ft_v10 (two seeds each). AP,
 found and false alarms at confidence 0.5. Nothing is changed after seeing these scores.
 
+**Result (2026-12-15).** `ft_v10` stopped at epoch 17 and kept epoch 8. `ft_v10_seed1` ran all 30 and
+kept epoch 22. Two-run averages (`results/finetune_real.md`), AP / found / false alarms:
+
+| Footage | v8 | v10 | ft_v8 | ft_v10 |
+|---|---|---|---|---|
+| QDU, cleanest | 1.000 / 99.9% / 11 | 1.000 / 99.9% / 11.5 | 1.000 / 100.0% / 4 | 1.000 / 100.0% / 3.5 |
+| mixed_new | 0.967 / 89.8% / 38 | 0.978 / 93.1% / 44.5 | 0.988 / 96.5% / 37.5 | 0.991 / 97.1% / 38 |
+| GKD (flatters real-trained) | 0.878 / 76.1% / 5.5 | 0.893 / 84.0% / 8.5 | 0.955 / 93.7% / 7 | 0.960 / 93.7% / 10.5 |
+
+- Fine-tuning helps v10 as much as v8: on mixed_new it finds 4 more points of plates, with fewer
+  false alarms (44.5 to 38). ft_v10 and ft_v8 are nearly level: ft_v10 is a little ahead on AP and
+  found, and has 3.5 more false alarms on GKD.
+- This is the first time v10 was scored on test footage. Synthetic-only v10 finds more plates than v8
+  there too (mixed_new 93.1% against 89.8%, GKD 84.0% against 76.1%), with more false alarms, as on
+  development footage. **Version 8 stays the synthetic-only model**: it was chosen by the rule on
+  development footage, and switching after seeing test scores would be choosing on test data.
+
 ## Version 11 (proposed 2026-12-15, not approved yet)
 
 From the user's look at synthetic images, and from the false alarms only our models make (see "Do the
