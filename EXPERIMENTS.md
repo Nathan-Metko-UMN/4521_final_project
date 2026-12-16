@@ -1318,6 +1318,35 @@ open-source detectors fire where ours do?"). New `--features`; `--features v11` 
   - Trial: `data/synth11x5_try` (300 images, seed 7, `--features v11 x5`): 13 clutter shapes per
     image on average. Sheets: `figures/synth11x5_try` (`TRY=data/synth11x5_try python tools/show_v11_idea.py`).
 
+### Version 11 run (approved by the user 2026-12-15, late evening)
+
+**What is trained:** `--features v11 x5`, which is version 10 plus `teamlights`, `colourglow`,
+`clutter` and `x5`. The light distractors stay at version 10 amounts.
+
+**Data:**
+- synth11 train / val: 20,000 / 1,000 images, seeds 71 / 70.
+- synth11_dark: 2,000 / 200 images, `v11 x5 faint`, seeds 73 / 72.
+- synth11_black: 2,000 / 200 images, `v11 x5 faint black`, seeds 75 / 74.
+- synth8_empty is reused.
+
+**Training:** the same as version 10. `tools/train_trial.py --version regular --models model1_aug
+--epochs 40 --patience 6 --tilt 30 --workers 12`. Two runs: v11 (seed 0) and v11_seed1 (seed 1).
+The script is `runs/logs/gen_train_v11.ps1`.
+
+**Rule, written before training.** Scored with round 3 of the unlabelled list (`--unlabelled`, dev
++ dev_mixed, OURS, confidence 0.5, mean of two runs). Version 11 replaces version 8 only if all
+three hold:
+
+| Two runs, average | Version 8 (round 3) | Needed |
+|---|---|---|
+| Average AP | 0.953 | at least 0.943 |
+| Real plates found | 89.5% | more than 89.5% |
+| Real false alarms | 27.5 | at most 27.5 |
+
+The unlabelled list was made from the false alarms of versions 8, 9 and 10 only. Any other
+unlabelled plate that version 11 finds still counts against it. If it fails, version 8 stays. The
+model is frozen on 2026-12-16 either way. Test footage is scored only after this decision.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
