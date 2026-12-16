@@ -107,7 +107,8 @@ MIN_LEGIBLE_PX = 9
 FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", "lookalikes"]     # version 3
 EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty", "icons",
                   "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30",     # version 9
-                  "unlit10", "readable"]                                           # version 10
+                  "unlit10", "readable",                                           # version 10
+                  "near", "teamlights", "colourglow"]                              # version 11 (proposed)
 MODULES = ["lightbar", "rfid", "muzzle"]                    # referee-system lights, tools/render_lights.py
 LIGHTS_DIR = "renders_lights"                                # their renders, next to renders_raw
 STEEP_SHARE = {25: 0.06, 35: 0.06, 45: 0.06}                # camera looking down steeply (version 9 "steep")
@@ -115,7 +116,11 @@ VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mo
 VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
 VERSION_9 = VERSION_6 + ["shutter", "lamps", "icons", "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30"]
 VERSION_10 = [f for f in VERSION_9 if f != "unlit30"] + ["unlit10", "readable"]
-READABLE_CONTRAST = 30                                       # version 10 "readable", grey levels 0-255
+VERSION_11 = VERSION_10 + ["near", "teamlights", "colourglow"]
+READABLE_CONTRAST = 30
+# LED gain of the "over" look. Version 11 ("colourglow"): lower, so the halo of a blown-out bar keeps
+# its colour, as on 94-96% of the real blue plates of the development footage (synth10: 66%).
+OVER_GAIN = {False: (40, 160), True: (12, 50)}                                       # version 10 "readable", grey levels 0-255
 CAMERA_SHARE = {-4: 0.2, 2: 0.4, 8: 0.3, 15: 0.1}        # camera tilts of the mounted renders
 
 
@@ -184,6 +189,8 @@ def random_led_bgr(color, rng):
     """LED hue as different cameras record it: red to orange/pink, blue to cyan/violet."""
     if color == "red":
         return [log_uniform(rng, 0.04, 0.25), log_uniform(rng, 0.04, 0.22), 1.0]
+    if "colourglow" in _shared.get("features", ()):         # version 11: blue to cyan, not violet
+        return [1.0, log_uniform(rng, 0.12, 0.4), log_uniform(rng, 0.02, 0.15)]
     return [1.0, log_uniform(rng, 0.2, 0.65), log_uniform(rng, 0.05, 0.35)]
 
 
@@ -294,6 +301,81 @@ def add_lamp_rows(canvas, rng):
             mask = np.maximum(mask, tube * rng.uniform(0.02, 0.35))
         hue = [(1.0, 1.0, 1.0), (1.0, 0.75, 0.5), (0.5, 0.8, 1.0), (1.0, 0.45, 0.12), (0.07, 0.1, 1.0)][int(rng.choice(5, p=[0.35, 0.2, 0.15, 0.2, 0.1]))]
         add_light(canvas, mask, hue, log_uniform(rng, 0.4, 10.0), max(0.6, rng.uniform(0.15, 0.5) * w))
+
+
+def add_near(canvas, recs, color, look, rng):
+    """Version 11 "near": lights around a robot's plates that are not plates, drawn on top of the robot
+    and never on a plate. Our models' false alarms that no real-trained detector shares are lone bars,
+    LED rows, glints and bright edges (EXPERIMENTS.md, "Do the open-source detectors fire where ours
+    do?"); the old distractors are anywhere in the image, these are next to plates, often in the team
+    colour. Returns the outline (4 corners) of each one drawn."""
+    ref = recs[int(rng.integers(len(recs)))]
+    bars = np.float32(ref["lightbar_tl_bl_br_tr"])
+    L = float((np.linalg.norm(bars[1] - bars[0]) + np.linalg.norm(bars[2] - bars[3])) / 2)
+    W = max(float(ref["gap_px"]), 4.0)
+    L = max(L, 2.0)
+    up = (bars[0] + bars[3] - bars[1] - bars[2]) / 2
+    tilt = float(np.degrees(np.arctan2(up[0], -up[1]))) if np.linalg.norm(up) > 0 else 0.0
+    avoid = []
+    for r in recs:
+        q = np.float32(r["plate_tl_bl_br_tr"])
+        pad = 0.2 * np.ptp(q, 0).max()
+        avoid.append(np.r_[q.min(0) - pad, q.max(0) + pad])
+    team = None if color == "off" else color
+    gain = float(np.clip(look.get("led_gain", 8.0), 1.0, 30.0))
+    out = []
+    for _ in range(int(rng.choice([1, 2, 3, 4], p=[0.35, 0.3, 0.2, 0.15]))):
+        kind = str(rng.choice(["bar", "pair", "dots", "glint", "edge"], p=[0.3, 0.2, 0.2, 0.2, 0.1]))
+        if team is None and kind in ("bar", "pair", "dots") and rng.random() < 0.5:
+            kind = "glint"
+        coloured = team is not None and kind in ("bar", "pair", "dots") and rng.random() < 0.8
+        hue = random_led_bgr(team, rng) if coloured else [(1.0, 1.0, 1.0), (0.75, 0.9, 1.0), (1.0, 0.95, 0.85)][int(rng.integers(3))]
+        for _ in range(12):
+            ang = rng.uniform(0, 2 * np.pi)
+            at = bars.mean(0) + np.array([np.cos(ang), np.sin(ang)]) * W * rng.uniform(0.7, 2.5)
+            mask = np.zeros((SIZE, SIZE), np.float32)
+            shapes = []
+            if kind == "bar":                                # one bar like a plate's, no partner
+                shapes.append((at, L * rng.uniform(0.5, 1.5), L * rng.uniform(0.12, 0.3), tilt + rng.normal(0, 15)))
+            elif kind == "pair":                             # two bars that do not make a plate
+                how = rng.choice(["lengths", "angle", "close", "far"])
+                l1 = L * rng.uniform(0.7, 1.3)
+                l2 = l1 * (rng.uniform(0.3, 0.6) if how == "lengths" else rng.uniform(0.85, 1.15))
+                gap = l1 * (rng.uniform(0.3, 1.0) if how == "close" else rng.uniform(6, 9) if how == "far" else rng.uniform(2.0, 4.0))
+                side = np.array([np.cos(np.radians(tilt)), np.sin(np.radians(tilt))])
+                t2 = tilt + (rng.choice([-1, 1]) * rng.uniform(25, 60) if how == "angle" else rng.normal(0, 3))
+                shapes += [(at - side * gap / 2, l1, l1 * 0.2, tilt), (at + side * gap / 2, l2, l1 * 0.2, t2)]
+            elif kind == "dots":                             # a row of LEDs along the chassis
+                d, n = L * rng.uniform(0.15, 0.35), int(rng.integers(3, 9))
+                step, a = d * rng.uniform(1.5, 3.0), np.radians(tilt + 90 + rng.normal(0, 15))
+                for k in range(n):
+                    c = at + (k - (n - 1) / 2) * step * np.array([np.cos(a), np.sin(a)])
+                    shapes.append((c, d, d, 0.0))
+            elif kind == "glint":                            # a shiny spot on the robot
+                for _ in range(int(rng.integers(1, 4))):
+                    r = L * rng.uniform(0.1, 0.5)
+                    shapes.append((at + rng.normal(0, 1, 2) * L * 0.4, r, r * rng.uniform(0.5, 1), rng.uniform(0, 180)))
+            else:                                            # a bright edge of a panel
+                shapes.append((at, W * rng.uniform(0.5, 1.5), L * rng.uniform(0.1, 0.4), rng.uniform(-90, 90)))
+            pts = np.concatenate([cv2.boxPoints(((float(c[0]), float(c[1])), (max(width, 1.0), max(length, 1.0)), float(a)))
+                                  for c, length, width, a in shapes])
+            lo, hi = pts.min(0), pts.max(0)
+            if hi[0] < 0 or hi[1] < 0 or lo[0] > SIZE or lo[1] > SIZE:
+                continue
+            if any(not (hi[0] < b[0] or lo[0] > b[2] or hi[1] < b[1] or lo[1] > b[3]) for b in avoid):
+                continue
+            for c, length, width, a in shapes:
+                # a bar: long side along the plate's up direction
+                box = cv2.boxPoints(((float(c[0]) * 16, float(c[1]) * 16), (max(width, 1.0) * 16, max(length, 1.0) * 16), float(a)))
+                if kind in ("dots", "glint"):
+                    cv2.ellipse(mask, (int(c[0] * 16), int(c[1] * 16)), (int(max(length, 1) * 8), int(max(width, 1) * 8)), float(a), 0, 360, 1.0, -1, cv2.LINE_AA, 4)
+                else:
+                    cv2.fillConvexPoly(mask, box.round().astype(np.int32), 1.0, cv2.LINE_AA, 4)
+            g = gain * log_uniform(rng, 0.4, 1.2) * (2.0 if kind in ("glint", "edge") else 1.0)
+            add_light(canvas, mask, hue, g, max(0.6, 0.3 * L * 0.2))
+            out.append(dict(kind=kind, box=[[round(float(lo[0]), 1), round(float(lo[1]), 1)], [round(float(hi[0]), 1), round(float(hi[1]), 1)]]))
+            break
+    return out
 
 
 def draw_body(canvas, box, light, rng, taken):
@@ -470,7 +552,7 @@ def place_plate(canvas, entry, raw_dir, exposure, rng, taken, light=None, featur
         look.update(led_gain=log_uniform(rng, 2, 8), bloom=float(rng.uniform(0.03, 0.06)), hot=float(rng.uniform(0.3, 1.5)),
                     tail=float(rng.uniform(0, 0.04)), scatter=float(rng.uniform(0.2, 0.45)))
     if bars_look == "over":
-        look.update(led_gain=log_uniform(rng, 40, 160), bloom=float(rng.uniform(0.05, 0.14)), hot=0.0,
+        look.update(led_gain=log_uniform(rng, *OVER_GAIN[("colourglow" in features)]), bloom=float(rng.uniform(0.05, 0.14)), hot=0.0,
                     tail=float(rng.uniform(0.05, 0.2)), scatter=float(rng.uniform(0.4, 0.75)))
     if "worn" in features and rng.random() < 0.6:
         rgba = wear_sticker(rgba, led, plate, rng)
@@ -599,9 +681,13 @@ def robot_lights(rng, features, color, heading, tilt, layout, to_camera, to_imag
 
     def colour(yellow):
         team = color
+        if color == "off" and "teamlights" in features:     # version 11: unlit robot, modules off
+            return None
         if color == "off":                                   # unlit robot: its modules mostly off too
             kind = rng.choice(["off", "yellow", "team"], p=[0.6, 0.25, 0.15])
             team = str(rng.choice(["red", "blue"]))
+        elif "teamlights" in features:                     # version 11: always the team colour
+            kind = "team"
         else:
             kind = rng.choice(["team", "yellow", "off"], p=[0.95 - yellow, yellow, 0.05])
         if kind == "off":
@@ -663,6 +749,10 @@ def draw_module(canvas, m, look, centre, c, sn, rng):
     e = m["entry"]
     src = Path(e["file"])
     rgba = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
+    if "teamlights" in _shared.get("features", ()) and e.get("module") == "lightbar":     # dark housing
+        led0 = read_led_mask(src.with_name(src.stem + "_led.png")).astype(np.float32)[..., None] / 255
+        rgba = rgba.copy()
+        rgba[..., :3] = (rgba[..., :3] * (led0 + (1 - led0) * 0.18)).astype(np.uint8)
     kw = {k: v for k, v in look.items() if k != "led_bgr"}
     if m["bgr"] is None:
         out = camera_look(rgba, None, "off", **kw)
@@ -731,7 +821,7 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
         look.update(led_gain=log_uniform(rng, 2, 8), bloom=float(rng.uniform(0.03, 0.06)), hot=float(rng.uniform(0.3, 1.5)),
                     tail=float(rng.uniform(0, 0.04)), scatter=float(rng.uniform(0.2, 0.45)))
     if bars_look == "over":
-        look.update(led_gain=log_uniform(rng, 40, 160), bloom=float(rng.uniform(0.05, 0.14)), hot=0.0,
+        look.update(led_gain=log_uniform(rng, *OVER_GAIN[("colourglow" in features)]), bloom=float(rng.uniform(0.05, 0.14)), hot=0.0,
                     tail=float(rng.uniform(0.05, 0.2)), scatter=float(rng.uniform(0.4, 0.75)))
     if light is not None:
         look["exposure"] = light * log_uniform(rng, 0.7, 1.4)
@@ -813,6 +903,8 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
             face = np.array(rec["plate_tl_bl_br_tr"])
             add_cover(canvas, face.mean(0), float(np.linalg.norm(face[1] - face[0])), light if light is not None else exposure,
                       rng, random_background(_shared["backgrounds"], rng), face, np.array(rec["lightbar_tl_bl_br_tr"]))
+    if "near" in features and labels + others and rng.random() < 0.7:
+        _shared.setdefault("near_log", []).extend(add_near(canvas, labels + others, color, look, rng))
     return labels, others
 
 
@@ -950,6 +1042,7 @@ def make_image(i):
         black = "black" in features
         level = log_uniform(rng, *((0.0015, 0.005) if black else (0.004, 0.04)))
         plate_light, bg_light = plate_light * level, bg_light * level * log_uniform(rng, *((0.02, 0.5) if black else (0.2, 2.0)))
+    _shared["near_log"] = []
     canvas = expose(random_background(_shared["backgrounds"], rng), np.float32(bg_light))
     if "distractors" in features:
         add_distractors(canvas, rng)
@@ -1014,7 +1107,8 @@ def make_image(i):
                 [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(70, 96))])
     write_label_file(out / "labels" / f"{name}.txt", plates)
     return dict(file=f"images/{name}.jpg", exposure=round(exposure, 3), plates=plates,
-                **({"unlabelled": unlabelled} if unlabelled else {}))
+                **({"unlabelled": unlabelled} if unlabelled else {}),
+                **({"near": _shared["near_log"]} if _shared.get("near_log") else {}))
 
 
 def generate(out, n, seed, raw_dir, bg_roots, workers=1, features=(), bg_split="all"):
@@ -1051,12 +1145,14 @@ def main():
                    default=["data/backgrounds/coco_val2017", "data/backgrounds/indoor67"])
     p.add_argument("--bg-split", choices=["all", "train", "val"], default="all",
                    help="keep training and validation images on different backgrounds")
-    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5", "v6", "v9", "v10"])
+    p.add_argument("--features", nargs="*", default=FEATURES, choices=FEATURES + EXTRA_FEATURES + ["none", "v5", "v6", "v9", "v10", "v11"])
     p.add_argument("--relabel", action="store_true", help="only rewrite the label files of --out")
     args = p.parse_args()
     if "v5" in args.features:
         args.features = VERSION_5
-    if "v10" in args.features:                              # version 9 - unlit30 + unlit10 readable
+    if "v11" in args.features:                              # version 10 + near teamlights colourglow
+        args.features = VERSION_11 + [f for f in ("faint", "black", "empty") if f in args.features]
+    elif "v10" in args.features:                            # version 9 - unlit30 + unlit10 readable
         args.features = VERSION_10 + [f for f in ("faint", "black", "empty") if f in args.features]
     elif "v9" in args.features:                               # version 8's set (v6 shutter lamps icons) + version 9
         args.features = VERSION_9 + [f for f in ("faint", "black", "empty") if f in args.features]

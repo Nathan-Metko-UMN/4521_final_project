@@ -1230,6 +1230,35 @@ not change the synthetic-only result.
 on), with all earlier runs in the same table: v8, ft_v8, real_only, v10, ft_v10 (two seeds each). AP,
 found and false alarms at confidence 0.5. Nothing is changed after seeing these scores.
 
+## Version 11 (proposed 2026-12-15, not approved yet)
+
+From the user's look at synthetic images, and from the false alarms only our models make (see "Do the
+open-source detectors fire where ours do?"). Three new `--features`; `--features v11` = version 10 + all
+three. A 300-image trial is in `data/synth11_try` (seed 7). Its sheets are `figures/synth11_try/near.jpg`
+and `blue.jpg`, made by `tools/show_v11_idea.py`.
+- `teamlights`. The user says the referee-system lights (light indicator, RFID) are always lit in the
+  team colour. Version 9 made them yellow 10% / 5% of the time (the manual's offline and warning
+  states) and sometimes off. Now they are always the team colour on lit robots and off on unlit
+  ones. The light indicator's housing was rendered light grey (0.55) and now is drawn dark.
+- `colourglow`. The user saw blue plates that look white or purple. Measured on development footage
+  (pixels with saturation > 0.3 and value > 0.35 in each blue plate's box, median hue): real taber 94%
+  blue, 5% cyan, 2% no colour; mixed_seen 96% / 3% / 0%. synth10 had 66% blue, 11% cyan, 16% no colour,
+  7% other or purple.
+  - Fix: blue LEDs are drawn blue, not violet (green 0.12–0.4, red 0.02–0.15 of blue). The
+    blown-out "over" look gets LED gain 12–50 instead of 40–160, so the halo keeps its colour.
+  - Trial: 83% blue, 5% cyan, 8% no colour. A first try with more green gave 49% cyan and was
+    narrowed.
+- `near`. Distractors next to the plates of 70% of robots, drawn on top of the robot, never on a
+  plate (each plate's box + 20% kept clear). 1–4 per robot, 0.7–2.5 plate widths from a plate:
+  - a lone bar shaped like a plate's bar
+  - two bars that do not make a plate: unequal lengths, 25–60 degrees apart, too close or too far
+  - a row of LED dots
+  - shiny glints
+  - a bright panel edge
+
+  Bars, pairs and dots are in the team colour 80% of the time. The old distractors are anywhere in
+  the image; these sit where the model looks.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
