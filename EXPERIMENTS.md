@@ -1126,6 +1126,26 @@ than version 8's, false alarms no more than version 8's. This comparison was wri
 round 1, so it is weaker evidence than a rule written before training; which model to freeze stays
 the user's decision.
 
+**Result (2026-12-15).** 208 candidates (v8 and v9 give the same 53 / 50 / 73 / 71 as in round 1).
+The fresh judge called 37 plates, 171 no, and said it answered no whenever a box beside a labelled
+plate could be that plate's edge. On the 145 round 1 candidates the two judges agree on 123 (85%):
+20 that round 1 called plates are now no (mostly the judge's own "hard to call" list), and 2 the
+other way. Real plates among each run's false alarms: v8 15 / 53, v8_seed1 14 / 50, v9 15 / 73,
+v9_seed1 15 / 71, v10 24 / 80, v10_seed1 18 / 91. So version 10 does find more real plates the
+labels miss, but far fewer than the 34 picked by eye above.
+
+Scores with the round 2 list (rows of `real_eval_log.csv` with `+unl` from 18:50 on 2026-12-15;
+earlier `+unl` rows are round 1):
+
+| Two runs, average | Version 8 | Version 9 | Version 10 | Version 10 needs (against version 8) |
+|---|---|---|---|---|
+| Average AP | 0.949 | 0.964 | 0.964 | at least 0.939 |
+| Real plates found | 89.5% | 92.4% | 92.4% (94.0, 90.9) | more than 89.5% |
+| Real false alarms | 37 (38, 36) | 57 (58, 56) | **64.5 (56, 73)** | at most 37 |
+
+Round 2 agrees with round 1: version 10 finds more plates than version 8 but has far more false
+alarms, and fails. Version 8 stays. The round 2 list is the one `--unlabelled` uses from now on.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
