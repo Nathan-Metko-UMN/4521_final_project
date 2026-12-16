@@ -7,3 +7,7 @@ opencv-python
 numpy
 matplotlib
 tqdm
+
+# Optional, only for compare.py and tools/sota_compare.py (open-source detectors side by side):
+#   openvino            runs their networks on the CPU
+#   tensorrt-cu13 onnx  TensorRT engines for the graphics card (python -I compare.py build)
