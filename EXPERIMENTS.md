@@ -1191,6 +1191,29 @@ v9 0.967 / 3, 0.981 / 40; v9_seed1 0.955 / 2, 0.970 / 40; v10 0.971 / 7, 0.975 /
 All three rounds agree: version 10 finds more plates than version 8 but raises about twice its false
 alarms, and fails. Version 8 stays. The round 3 list is the one `--unlabelled` uses from now on.
 
+**82 and 140 checked.** In both frames the same run put two boxes on one large plate at the image
+edge (IoU 0.86–0.95 and 0.60–0.68 with the label). The first counts as found and the second as a false
+alarm. Model 1 has no NMS: `decode` keeps every 3x3 peak. This is rare: 1 of the 159 round 3 false
+alarms of v8 and v10 (both seeds) is such a second box.
+
+### Do the open-source detectors fire where ours do? (2026-12-15, at the user's request)
+
+`python -I tools/fa_vs_sota.py` takes every round 3 false alarm of v8 and v10 (both seeds; dev +
+dev_mixed), merges the same box from several runs into one spot, and checks each external model of
+the section above for a box above 0.5 with IoU >= 0.3 there (cached detections in data/sota_cache; no
+external code run). Related weights count as one team (9 teams). It draws `figures/fa_vs_sota/sheet_<n>.jpg`:
+ours, then 7 external models side by side, most-agreed spots first.
+
+- 110 spots: v8 29, v8_seed1 26, v10 44, v10_seed1 60 (the same counts the scorer gives).
+- No other team fires on 78 of them. 1–2 teams fire on 15, and 3–7 teams on 17.
+- Of v8's spots, 14 / 29 and 13 / 26 are shared with at least one team; of v10's, 18 / 44 and 26 / 60.
+- Shared spots, looked at on sheets 1–3: mostly floor reflections of a robot's plate (we said we do
+  not care about these), screens or stickers with a number, side plates at a steep angle, and
+  plates of other types. External models fire on 2–18 of the 110 each (most: AT_NN c2psa 768, 18;
+  Tongji yolov8, 17).
+- Ours only, looked at on sheet 8: lights, bright strips and dim specks with no plate. These are the
+  false alarms no team's real-trained model makes.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
