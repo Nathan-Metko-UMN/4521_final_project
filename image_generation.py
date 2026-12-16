@@ -108,7 +108,7 @@ FEATURES = ["light", "distractors", "body", "blur", "size", "pairs", "legible", 
 EXTRA_FEATURES = ["taper", "mount", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance", "faint", "black", "shutter", "lamps", "empty", "icons",
                   "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30",     # version 9
                   "unlit10", "readable",                                           # version 10
-                  "near", "teamlights", "colourglow"]                              # version 11 (proposed)
+                  "near", "teamlights", "colourglow", "clutter"]                   # version 11 (proposed)
 MODULES = ["lightbar", "rfid", "muzzle"]                    # referee-system lights, tools/render_lights.py
 LIGHTS_DIR = "renders_lights"                                # their renders, next to renders_raw
 STEEP_SHARE = {25: 0.06, 35: 0.06, 45: 0.06}                # camera looking down steeply (version 9 "steep")
@@ -116,7 +116,9 @@ VERSION_5 = ["light", "distractors", "blur", "pairs", "lookalikes", "taper", "mo
 VERSION_6 = ["light", "distractors", "blur", "lookalikes", "dark", "overexposed", "cover", "worn", "robot", "balls", "balance"]
 VERSION_9 = VERSION_6 + ["shutter", "lamps", "icons", "lightbar", "rfid", "muzzle", "loose", "steep", "unlit30"]
 VERSION_10 = [f for f in VERSION_9 if f != "unlit30"] + ["unlit10", "readable"]
-VERSION_11 = VERSION_10 + ["near", "teamlights", "colourglow"]
+# "near" (lights beside the plates) was dropped on the user's word: the distractors wanted are grey
+# structure behind the plates, not lights ("clutter").
+VERSION_11 = VERSION_10 + ["clutter", "teamlights", "colourglow"]
 READABLE_CONTRAST = 30
 # LED gain of the "over" look. Version 11 ("colourglow"): lower, so the halo of a blown-out bar keeps
 # its colour, as on 94-96% of the real blue plates of the development footage (synth10: 66%).
@@ -374,6 +376,112 @@ def add_near(canvas, recs, color, look, rng):
             g = gain * log_uniform(rng, 0.4, 1.2) * (2.0 if kind in ("glint", "edge") else 1.0)
             add_light(canvas, mask, hue, g, max(0.6, 0.3 * L * 0.2))
             out.append(dict(kind=kind, box=[[round(float(lo[0]), 1), round(float(lo[1]), 1)], [round(float(hi[0]), 1), round(float(hi[1]), 1)]]))
+            break
+    return out
+
+
+def add_clutter(canvas, robot, unit, centres, light, rng, others):
+    """Version 11 "clutter": grey things from white to black behind and around a robot, drawn before
+    its plates so the plates sit on top. They reflect the room light (no glow). Copied from the false
+    alarms on the development footage that no open-source detector shares (EXPERIMENTS.md, "Do the
+    open-source detectors fire where ours do?"): the white edge of a dark panel, a grey bar on a dark
+    chassis, a white box on the floor, grilles and striped metal, frames, shiny cylinders, a dark slit
+    between two bright panels.
+
+    robot: the robot's box; unit: its largest plate width; centres: its plate centres (pixels);
+    others: boxes of other robots, left alone. Returns {kind, box, robot} for each thing drawn."""
+    light = np.float32(light) * np.ones(3, np.float32)
+    W = max(float(unit), 6.0)
+
+    def shade(level):                                        # linear colour of a surface, lit by the room
+        if level == "bright" and rng.random() < 0.2:         # lit by a spotlight: bright in any room
+            return np.full(3, log_uniform(rng, 0.3, 1.0), np.float32)
+        s = log_uniform(rng, *{"bright": (0.3, 4.0), "dark": (0.002, 0.03), "mid": (0.03, 0.3)}[level])
+        return np.clip(s * light * np.exp(rng.normal(0, 0.05, 3)), 0, 1).astype(np.float32)
+
+    def pick():
+        return str(rng.choice(["bright", "dark", "mid"], p=[0.5, 0.3, 0.2]))
+
+    def other(level):
+        return "dark" if level == "bright" else "bright"
+
+    def rect(x, y, a, b):                                    # a along the shape, b across
+        return np.float32([[x - a / 2, y - b / 2], [x + a / 2, y - b / 2], [x + a / 2, y + b / 2], [x - a / 2, y + b / 2]])
+
+    out = []
+    for _ in range(int(rng.choice([1, 2, 3, 4, 6], p=[0.2, 0.25, 0.25, 0.15, 0.15]))):
+        kind = str(rng.choice(["panel", "bar", "stripes", "frame", "box", "cylinder", "gap"],
+                              p=[0.18, 0.24, 0.2, 0.1, 0.1, 0.1, 0.08]))
+        k1 = pick()
+        parts = []                                           # (outline in shape coordinates, linear colour)
+        if kind == "panel":                                  # a flat panel, mostly with a bright or dark edge
+            a, b = W * rng.uniform(0.3, 1.6), W * rng.uniform(0.2, 1.2)
+            parts.append((rect(0, 0, a, b), shade(k1)))
+            if rng.random() < 0.8:
+                t = W * rng.uniform(0.03, 0.12)
+                parts.append((rect(0, rng.choice([-1, 1]) * (b - t) / 2, a, t), shade(other(k1))))
+        elif kind == "bar":                                  # a rail, rod or frame edge
+            parts.append((rect(0, 0, W * rng.uniform(0.8, 5.0), W * log_uniform(rng, 0.03, 0.3)),
+                          shade(k1 if rng.random() < 0.5 else "bright")))
+        elif kind == "stripes":                              # a grille, vent or striped metal
+            a, b, n = W * rng.uniform(0.5, 2.0), W * rng.uniform(0.3, 1.5), int(rng.integers(3, 11))
+            parts.append((rect(0, 0, a, b), shade(k1)))
+            c2, f = shade(other(k1)), rng.uniform(0.3, 0.6)
+            parts += [(rect(-a / 2 + (i + 0.5) * a / n, 0, a / n * f, b), c2) for i in range(n)]
+        elif kind == "frame":                                # the outline of a box, door or window
+            a, b, t = W * rng.uniform(0.6, 2.5), W * rng.uniform(0.4, 1.8), W * log_uniform(rng, 0.03, 0.15)
+            c1 = shade(k1)
+            parts += [(rect(0, -b / 2, a, t), c1), (rect(0, b / 2, a, t), c1), (rect(-a / 2, 0, t, b), c1), (rect(a / 2, 0, t, b), c1)]
+        elif kind == "box":                                  # a box seen from above at a slant
+            a, b = W * rng.uniform(0.5, 2.0), W * rng.uniform(0.3, 1.2)
+            d = np.float32([rng.choice([-1, 1]) * rng.uniform(0.1, 0.5), -rng.uniform(0.1, 0.4)]) * W
+            f = rect(0, 0, a, b)
+            side = [f[1], f[2], f[2] + d, f[1] + d] if d[0] > 0 else [f[0], f[3], f[3] + d, f[0] + d]
+            parts += [(np.float32([f[0], f[1], f[1] + d, f[0] + d]), shade("bright" if rng.random() < 0.7 else k1)),
+                      (np.float32(side), shade(pick())), (f, shade(k1))]
+        elif kind == "cylinder":                             # a shiny tube or motor: shading across it
+            L, T, n = W * rng.uniform(0.8, 4.0), W * rng.uniform(0.1, 0.5), 7
+            base, spot = shade("bright" if rng.random() < 0.6 else "mid"), int(rng.integers(1, 6))
+            for i in range(n):
+                x = (i + 0.5) / n * 2 - 1
+                gain = max(0.06, np.cos(x * np.pi / 2)) ** 1.5 * (2.5 if i == spot else 1.0)
+                parts.append((rect(0, (i + 0.5) / n * T - T / 2, L, T / n * 1.05), np.clip(base * gain, 0, 1)))
+        else:                                                # "gap": a dark slit between two bright panels
+            a, b, g = W * rng.uniform(0.4, 1.5), W * rng.uniform(0.5, 2.0), W * log_uniform(rng, 0.03, 0.2)
+            cb = shade("bright")
+            parts += [(rect(0, 0, 2 * a + g, b), shade("dark")), (rect(-(a + g) / 2, 0, a, b), cb), (rect((a + g) / 2, 0, a, b), cb)]
+        r = rng.random()
+        angle = rng.normal(0, 10) if kind == "box" or r < 0.5 else 90 + rng.normal(0, 8) if r < 0.7 else rng.uniform(-90, 90)
+        ca, sa = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        turn = np.float32([[ca, -sa], [sa, ca]])
+        size = robot[2:] - robot[:2]
+        for _ in range(12):
+            if centres and rng.random() < 0.4:               # right behind a plate
+                at = centres[int(rng.integers(len(centres)))] + rng.normal(0, 0.4 * W, 2)
+            else:
+                at = (robot[:2] + robot[2:]) / 2 + rng.uniform(-0.6, 0.6, 2) * size + rng.normal(0, W, 2)
+            placed = [p @ turn.T + at for p, _ in parts]
+            pts = np.concatenate(placed)
+            lo, hi = pts.min(0), pts.max(0)
+            if hi[0] < 0 or hi[1] < 0 or lo[0] > SIZE or lo[1] > SIZE:
+                continue
+            if any(not (hi[0] < t[0] or lo[0] > t[2] or hi[1] < t[1] or lo[1] > t[3]) for t in others):
+                continue
+            soft = log_uniform(rng, 0.4, 1.5) if rng.random() < 0.3 else 0.0      # out of focus
+            ramp = 1.0                                       # light falling off across the thing
+            if rng.random() < 0.6:
+                d = rng.normal(0, 1, 2)
+                ys, xs = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
+                along = ((xs - at[0]) * d[0] + (ys - at[1]) * d[1]) / (np.linalg.norm(d) * max(float(np.ptp(pts, 0).max()), 1.0) / 2)
+                ramp = np.clip(1 + rng.uniform(0.2, 0.7) * along, 0.15, 2.0)[..., None]
+            for q, colour in zip(placed, (c for _, c in parts)):
+                mask = np.zeros((SIZE, SIZE), np.float32)
+                cv2.fillConvexPoly(mask, (q * 16).round().astype(np.int32), 1.0, cv2.LINE_AA, 4)
+                if soft:
+                    mask = cv2.GaussianBlur(mask, (0, 0), soft)
+                canvas[:] = canvas * (1 - mask[..., None]) + (np.clip(colour * ramp, 0, 1) ** (1 / 2.2)) * mask[..., None]
+            out.append(dict(kind=kind, box=[[round(float(lo[0]), 1), round(float(lo[1]), 1)], [round(float(hi[0]), 1), round(float(hi[1]), 1)]],
+                            robot=[round(float(v), 1) for v in robot]))
             break
     return out
 
@@ -860,6 +968,12 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
     for m in lights:
         if "floor" in m:
             add_floor_glow(canvas, m, centre, tilt, look["led_gain"], rng)
+    if "clutter" in features and rng.random() < 0.75:      # version 11: grey things behind the plates
+        faces = [q["corners"]["plate_tl_bl_br_tr"] for q in plates]
+        unit = max(float(np.linalg.norm(f[3] - f[0])) for f in faces)
+        _shared.setdefault("clutter_log", []).extend(
+            add_clutter(canvas, box, unit, [f.mean(0) + centre for f in faces],
+                        light if light is not None else exposure, rng, taken[:-1]))
 
     labels, others = [], []
     for q in sorted(plates + lights, key=lambda q: -q["depth"]):      # far things first
@@ -1042,7 +1156,7 @@ def make_image(i):
         black = "black" in features
         level = log_uniform(rng, *((0.0015, 0.005) if black else (0.004, 0.04)))
         plate_light, bg_light = plate_light * level, bg_light * level * log_uniform(rng, *((0.02, 0.5) if black else (0.2, 2.0)))
-    _shared["near_log"] = []
+    _shared["near_log"], _shared["clutter_log"] = [], []
     canvas = expose(random_background(_shared["backgrounds"], rng), np.float32(bg_light))
     if "distractors" in features:
         add_distractors(canvas, rng)
@@ -1108,7 +1222,8 @@ def make_image(i):
     write_label_file(out / "labels" / f"{name}.txt", plates)
     return dict(file=f"images/{name}.jpg", exposure=round(exposure, 3), plates=plates,
                 **({"unlabelled": unlabelled} if unlabelled else {}),
-                **({"near": _shared["near_log"]} if _shared.get("near_log") else {}))
+                **({"near": _shared["near_log"]} if _shared.get("near_log") else {}),
+                **({"clutter": _shared["clutter_log"]} if _shared.get("clutter_log") else {}))
 
 
 def generate(out, n, seed, raw_dir, bg_roots, workers=1, features=(), bg_split="all"):

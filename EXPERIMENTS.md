@@ -1250,9 +1250,9 @@ kept epoch 22. Two-run averages (`results/finetune_real.md`), AP / found / false
 ## Version 11 (proposed 2026-12-15, not approved yet)
 
 From the user's look at synthetic images, and from the false alarms only our models make (see "Do the
-open-source detectors fire where ours do?"). Three new `--features`; `--features v11` = version 10 + all
-three. A 300-image trial is in `data/synth11_try` (seed 7). Its sheets are `figures/synth11_try/near.jpg`
-and `blue.jpg`, made by `tools/show_v11_idea.py`.
+open-source detectors fire where ours do?"). New `--features`; `--features v11` = version 10 +
+`teamlights`, `colourglow` and `clutter` (`near` was dropped, see below). A 300-image trial is in
+`data/synth11_try` (seed 7). Its sheets in `figures/synth11_try` are made by `tools/show_v11_idea.py`.
 - `teamlights`. The user says the referee-system lights (light indicator, RFID) are always lit in the
   team colour. Version 9 made them yellow 10% / 5% of the time (the manual's offline and warning
   states) and sometimes off. Now they are always the team colour on lit robots and off on unlit
@@ -1275,6 +1275,35 @@ and `blue.jpg`, made by `tools/show_v11_idea.py`.
 
   Bars, pairs and dots are in the team colour 80% of the time. The old distractors are anywhere in
   the image; these sit where the model looks.
+
+  **Dropped from version 11 (same evening).** The user: the distractors wanted are not lights but
+  "lines or boxes from white to black layered behind the plate". `near` stays in the code, off.
+
+- `clutter` (replaces `near` in `--features v11`). Grey things, white to black, behind and around 75% of
+  robots. They are drawn before the robot's plates, so plates sit on top. They reflect the room light
+  and do not glow. They never touch another robot. Each robot gets 1–6, sized from its largest plate
+  width W. 40% sit right behind a plate; the rest are anywhere within the robot's box ± W.
+  Each kind copies false alarms on the development footage that no open-source detector shares
+  (sheets 8, 10, 14 and 17 of `figures/fa_vs_sota`):
+
+  | Kind | Share | What it is | Copies (spot #) |
+  |---|---|---|---|
+  | panel | 18% | 0.3–1.6 W panel; 80% have a contrasting edge strip | white edge of a dark panel (#55, #57), wall edge (#80) |
+  | bar | 24% | rail, rod or frame edge, 0.8–5 W long | grey bar on a dark chassis (#59) |
+  | stripes | 20% | grille or vent, 3–10 stripes | white grille (#81), striped metal (#102), window grilles (#101) |
+  | frame | 10% | outline of a box, door or window | frames (#101) |
+  | box | 10% | box seen from above at a slant; the top face is usually bright | white box on the floor (#60) |
+  | cylinder | 10% | tube or motor, shaded across, with a highlight | grey cylinders (#83) |
+  | gap | 8% | dark slit between two bright panels | dark gaps between bright panels (#99) |
+
+  - Brightness is 50% bright, 30% dark, 20% mid. A fifth of the bright ones are lit by a spotlight,
+    so they stay bright in a dark room.
+  - 30% are out of focus. 60% get light falling off across them.
+  - Each is logged in labels.json as `clutter: {kind, box, robot}`.
+  - Trial: `data/synth11_try` again (300 images, seed 7, `--features v11`). Sheets:
+    `figures/synth11_try/clutter.jpg` (12 robots zoomed in, plain and marked) and `whole_clutter.jpg`.
+    These are synthetic images only.
+  - Only the development footage was looked at to design this. None of the test footage was used.
 
 ## Rules from here on
 
