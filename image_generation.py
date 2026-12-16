@@ -209,7 +209,7 @@ def add_light(canvas, mask, bgr, gain, sigma):
 def add_distractors(canvas, rng):
     """Lights that are not armor plates. They get no label."""
     hues = [(0.07, 0.1, 1.0), (1.0, 0.5, 0.12), (0.15, 1.0, 0.1), (1.0, 1.0, 1.0), (1.0, 0.2, 0.8)]
-    for _ in range(int(rng.choice([0, 1, 2, 3, 5], p=[0.3, 0.25, 0.2, 0.15, 0.1])) * _shared.get("busy", 1)):
+    for _ in range(int(rng.choice([0, 1, 2, 3, 5], p=[0.3, 0.25, 0.2, 0.15, 0.1]))):
         kind = rng.choice(["dot", "bar", "strip", "lamp"], p=[0.35, 0.3, 0.2, 0.15])
         x, y = rng.uniform(0, SIZE, 2)
         hue = hues[int(rng.choice(5, p=[0.35, 0.25, 0.15, 0.15, 0.10]))]
@@ -237,7 +237,7 @@ def add_distractors(canvas, rng):
 
 def add_lookalikes(canvas, rng):
     """Bright things that a careless model takes for a plate. They get no label."""
-    for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.45, 0.3, 0.15, 0.1])) * _shared.get("busy", 1)):
+    for _ in range(int(rng.choice([0, 1, 2, 3], p=[0.45, 0.3, 0.15, 0.1]))):
         kind = rng.choice(["text", "cluster", "row"], p=[0.4, 0.4, 0.2])
         x, y = rng.uniform(0, SIZE, 2)
         hue = [(1.0, 1.0, 1.0), (0.07, 0.1, 1.0), (1.0, 0.5, 0.12), (0.2, 0.6, 1.0)][int(rng.choice(4, p=[0.4, 0.25, 0.25, 0.1]))]
@@ -269,9 +269,7 @@ def add_lookalikes(canvas, rng):
 
 def add_lamp_rows(canvas, rng):
     """One or two rows of lamps: LED strips, ceiling lights, bulbs. They get no label."""
-    rows = int(rng.choice([1, 2], p=[0.75, 0.25]))
-    busy = _shared.get("busy", 1)
-    for _ in range(rows if busy == 1 else int(round(rows * busy * 0.3))):     # "x5": always drawn, so 0.3 x rows x 5
+    for _ in range(int(rng.choice([1, 2], p=[0.75, 0.25]))):
         centre, angle = rng.uniform(0, SIZE, 2), np.radians(rng.normal(0, 35))
         along, across = np.array([np.cos(angle), np.sin(angle)]), np.array([-np.sin(angle), np.cos(angle)])
         h = log_uniform(rng, 2, 40)                          # lamp size across the row
@@ -382,38 +380,43 @@ def add_near(canvas, recs, color, look, rng):
     return out
 
 
-def add_clutter(canvas, robot, unit, centres, light, rng, others):
+def add_clutter(canvas, robot, unit, centres, light, rng, others, bar=None, up=90.0):
     """Version 11 "clutter": grey things from white to black behind and around a robot, drawn before
     its plates so the plates sit on top. They reflect the room light (no glow). Copied from the false
     alarms on the development footage that no open-source detector shares (EXPERIMENTS.md, "Do the
     open-source detectors fire where ours do?"): the white edge of a dark panel, a grey bar on a dark
     chassis, a white box on the floor, grilles and striped metal, frames, shiny cylinders, a dark slit
-    between two bright panels.
+    between two bright panels. "chips": small grey rectangles about the size of a light bar (the user).
 
     robot: the robot's box; unit: its largest plate width; centres: its plate centres (pixels);
-    others: boxes of other robots, left alone. Returns {kind, box, robot} for each thing drawn."""
+    others: boxes of other robots, left alone; bar, up: length and direction (degrees) of its light
+    bars. Returns {kind, box, robot} for each thing drawn."""
     light = np.float32(light) * np.ones(3, np.float32)
     W = max(float(unit), 6.0)
+    B = max(float(bar), 3.0) if bar else 0.45 * W
 
     def shade(level):                                        # linear colour of a surface, lit by the room
         if level == "bright" and rng.random() < 0.2:         # lit by a spotlight: bright in any room
             return np.full(3, log_uniform(rng, 0.3, 1.0), np.float32)
-        s = log_uniform(rng, *{"bright": (0.3, 4.0), "dark": (0.002, 0.03), "mid": (0.03, 0.3)}[level])
+        # grey covers the whole range from near black to light grey (the user: more grey to black)
+        s = log_uniform(rng, *{"bright": (0.6, 4.0), "dark": (0.002, 0.03), "mid": (0.02, 0.6)}[level])
         return np.clip(s * light * np.exp(rng.normal(0, 0.05, 3)), 0, 1).astype(np.float32)
 
     def pick():
-        return str(rng.choice(["bright", "dark", "mid"], p=[0.5, 0.3, 0.2]))
+        return str(rng.choice(["bright", "dark", "mid"], p=[0.25, 0.3, 0.45]))
 
     def other(level):
-        return "dark" if level == "bright" else "bright"
+        if level == "bright":
+            return "dark"
+        return "bright" if level == "mid" or rng.random() < 0.4 else "mid"
 
     def rect(x, y, a, b):                                    # a along the shape, b across
         return np.float32([[x - a / 2, y - b / 2], [x + a / 2, y - b / 2], [x + a / 2, y + b / 2], [x - a / 2, y + b / 2]])
 
     out = []
     for _ in range(int(rng.choice([1, 2, 3, 4, 6], p=[0.2, 0.25, 0.25, 0.15, 0.15])) * _shared.get("busy", 1)):
-        kind = str(rng.choice(["panel", "bar", "stripes", "frame", "box", "cylinder", "gap"],
-                              p=[0.18, 0.24, 0.2, 0.1, 0.1, 0.1, 0.08]))
+        kind = str(rng.choice(["panel", "bar", "stripes", "frame", "box", "cylinder", "gap", "chips"],
+                              p=[0.14, 0.18, 0.15, 0.08, 0.08, 0.08, 0.06, 0.23]))
         k1 = pick()
         parts = []                                           # (outline in shape coordinates, linear colour)
         if kind == "panel":                                  # a flat panel, mostly with a bright or dark edge
@@ -448,12 +451,17 @@ def add_clutter(canvas, robot, unit, centres, light, rng, others):
                 x = (i + 0.5) / n * 2 - 1
                 gain = max(0.06, np.cos(x * np.pi / 2)) ** 1.5 * (2.5 if i == spot else 1.0)
                 parts.append((rect(0, (i + 0.5) / n * T - T / 2, L, T / n * 1.05), np.clip(base * gain, 0, 1)))
+        elif kind == "chips":                                # 1-4 small rectangles about a light bar in size
+            for _ in range(int(rng.integers(1, 5))):
+                parts.append((rect(*(rng.normal(0, 1, 2) * B), B * rng.uniform(0.6, 1.3), B * rng.uniform(0.12, 0.4)), shade(pick())))
         else:                                                # "gap": a dark slit between two bright panels
             a, b, g = W * rng.uniform(0.4, 1.5), W * rng.uniform(0.5, 2.0), W * log_uniform(rng, 0.03, 0.2)
             cb = shade("bright")
             parts += [(rect(0, 0, 2 * a + g, b), shade("dark")), (rect(-(a + g) / 2, 0, a, b), cb), (rect((a + g) / 2, 0, a, b), cb)]
         r = rng.random()
         angle = rng.normal(0, 10) if kind == "box" or r < 0.5 else 90 + rng.normal(0, 8) if r < 0.7 else rng.uniform(-90, 90)
+        if kind == "chips" and rng.random() < 0.6:          # lined up with the light bars
+            angle = up + rng.normal(0, 10)
         ca, sa = np.cos(np.radians(angle)), np.sin(np.radians(angle))
         turn = np.float32([[ca, -sa], [sa, ca]])
         size = robot[2:] - robot[:2]
@@ -973,9 +981,12 @@ def place_robot(canvas, kind, color, exposure, rng, taken, light=None, features=
     if "clutter" in features and rng.random() < 0.75:      # version 11: grey things behind the plates
         faces = [q["corners"]["plate_tl_bl_br_tr"] for q in plates]
         unit = max(float(np.linalg.norm(f[3] - f[0])) for f in faces)
+        lb = max((q["corners"]["lightbar_tl_bl_br_tr"] for q in plates), key=lambda b: float(np.linalg.norm(b[1] - b[0])))
+        along = lb[1] - lb[0]                                # left bar, top to bottom
         _shared.setdefault("clutter_log", []).extend(
             add_clutter(canvas, box, unit, [f.mean(0) + centre for f in faces],
-                        light if light is not None else exposure, rng, taken[:-1]))
+                        light if light is not None else exposure, rng, taken[:-1],
+                        bar=float(np.linalg.norm(along)), up=float(np.degrees(np.arctan2(along[1], along[0])))))
 
     labels, others = [], []
     for q in sorted(plates + lights, key=lambda q: -q["depth"]):      # far things first
@@ -1153,7 +1164,7 @@ def make_image(i):
             bg_light = bg_light * 0.1
             plate_light = None if plate_light is None else plate_light * 0.1
     _shared["no_glow"] = "faint" in features
-    _shared["busy"] = 5 if "x5" in features else 1          # trial: 5 times the clutter and light distractors
+    _shared["busy"] = 5 if "x5" in features else 1          # trial: 5 times the clutter (lights stay as they were)
     if "faint" in features:
         bars_look, bg_light, plate_light = "faint", bg_light / np.mean(bg_light), plate_light / np.mean(plate_light)
         black = "black" in features
@@ -1165,7 +1176,7 @@ def make_image(i):
         add_distractors(canvas, rng)
     if "lookalikes" in features:
         add_lookalikes(canvas, rng)
-    if "lamps" in features and rng.random() < 0.3 * _shared["busy"]:
+    if "lamps" in features and rng.random() < 0.3:
         add_lamp_rows(canvas, rng)
     if "balls" in features and rng.random() < 0.4:
         add_balls(canvas, plate_light if plate_light is not None else exposure, rng)

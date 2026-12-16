@@ -1304,11 +1304,19 @@ open-source detectors fire where ours do?"). New `--features`; `--features v11` 
     `figures/synth11_try/clutter.jpg` (12 robots zoomed in, plain and marked) and `whole_clutter.jpg`.
     These are synthetic images only.
   - Only the development footage was looked at to design this. None of the test footage was used.
-- `x5` (trial, the user's request): 5 times the clutter per robot (5–30) and 5 times the light
-  distractors (`distractors`, `lookalikes`, and lamp rows on every image instead of 30%). It is meant as
-  a large change to see what happens. Trial: `data/synth11x5_try` (300 images, seed 7,
-  `--features v11 x5`): 16 clutter shapes per image on average. Sheets: `figures/synth11x5_try`
-  (`TRY=data/synth11x5_try python tools/show_v11_idea.py`).
+- `x5` (trial, the user's request): 5 times the clutter per robot (5–30), meant as a large change to
+  see what happens.
+  - A first try also had 5 times the light distractors. The user: "do less lights", so they are back
+    to version 10 amounts.
+  - Same evening, also on the user's word, `clutter` itself changed:
+    - More grey to black: bright 25%, grey 45% (0.02–0.6 of the room light, near black to light grey),
+      dark 30%. Before it was 50% / 20% / 30%. Contrasting edges and stripes can now be grey on black.
+    - New kind `chips` (23% of shapes): 1–4 small grey rectangles about the size of a light bar
+      (0.6–1.3 times the robot's bar length, 0.12–0.4 of it wide). 60% are lined up with the bars.
+    - The other kinds were scaled down to make room (panel 14, bar 18, stripes 15, frame 8, box 8,
+      cylinder 8, gap 6%).
+  - Trial: `data/synth11x5_try` (300 images, seed 7, `--features v11 x5`): 13 clutter shapes per
+    image on average. Sheets: `figures/synth11x5_try` (`TRY=data/synth11x5_try python tools/show_v11_idea.py`).
 
 ## Rules from here on
 
