@@ -5,8 +5,12 @@ See EXPERIMENTS.md, "Unlabelled plates in the development footage".
 Usage (from the project root):
     python tools/unlabelled_plates.py collect   # candidates + blind sheets figures/unlabelled/cand_<n>.jpg
     python tools/unlabelled_plates.py decide    # verdicts -> unlabelled_plates.json + figures/unlabelled/review_<n>.jpg
+    python tools/unlabelled_plates.py agree     # how often this round's verdicts match round 1's
 
-collect: every false alarm above 0.5 of v8, v8_seed1, v9 and v9_seed1 on dev and dev_mixed OURS
+Round 1 (v8 and v9 only, judged by Claude) is kept as unlabelled_*_round1.* and
+figures/unlabelled/round1/. Round 2 (from 2026-12-15) adds v10 and has a fresh judge.
+
+collect: every false alarm above 0.5 of v8, v9 and v10 (both seeds each) on dev and dev_mixed OURS
 frames (counted exactly as tools/eval_real.py does), merged when they overlap (IoU > 0.3) in the same
 frame. They are shuffled (seed 0) and drawn with only a number, so the judge cannot tell which model
 found which. Writes data/real/robot_cameras/unlabelled_candidates.json.
@@ -31,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eval_real as E  # noqa: E402
 import false_alarms as F  # noqa: E402
 
-RUNS = ["v8", "v8_seed1", "v9", "v9_seed1"]
+RUNS = ["v8", "v8_seed1", "v9", "v9_seed1", "v10", "v10_seed1"]
 CANDS = E.REAL / "unlabelled_candidates.json"
 VERDICTS = E.REAL / "unlabelled_verdicts.txt"
 OUT = E.REAL / "unlabelled_plates.json"
@@ -147,5 +151,34 @@ def decide():
          lambda c: (60, 200, 60) if c["plate"] else (200, 200, 200))
 
 
+def agree():
+    """Round 1 candidates matched to this round's (same frame, IoU > 0.3), and whether the judges agree."""
+    shared, _ = E.load_version("regular")
+    old = json.loads((E.REAL / "unlabelled_candidates_round1.json").read_text())
+    old_v = {}
+    for line in (E.REAL / "unlabelled_verdicts_round1.txt").read_text().splitlines():
+        parts = line.split("#")[0].split()
+        if len(parts) >= 2:
+            old_v[int(parts[0])] = parts[1] == "plate"
+    new = json.loads(CANDS.read_text())
+    new_v = {}
+    for line in VERDICTS.read_text().splitlines():
+        parts = line.split("#")[0].split()
+        if len(parts) >= 2:
+            new_v[int(parts[0])] = parts[1] == "plate"
+    table = {(a, b): [] for a in (True, False) for b in (True, False)}
+    for o in old:
+        m = [c for c in new if c["frame"] == o["frame"] and iou(c["quad"], o["quad"], shared) > 0.3]
+        if m:
+            table[(old_v.get(o["id"], False), new_v.get(m[0]["id"], False))].append((o["id"], m[0]["id"]))
+    n = sum(len(v) for v in table.values())
+    same = len(table[(True, True)]) + len(table[(False, False)])
+    print(f"{n} round 1 candidates found again; judges agree on {same} ({100 * same / max(n, 1):.0f}%)")
+    for (a, b), v in table.items():
+        print(f"  round 1 {'plate' if a else 'no':5s} round 2 {'plate' if b else 'no':5s}: {len(v):3d}  "
+              f"(round 2 ids {sorted(x[1] for x in v)})" if a != b else
+              f"  round 1 {'plate' if a else 'no':5s} round 2 {'plate' if b else 'no':5s}: {len(v):3d}")
+
+
 if __name__ == "__main__":
-    {"collect": collect, "decide": decide}[sys.argv[1]]()
+    {"collect": collect, "decide": decide, "agree": agree}[sys.argv[1]]()
