@@ -1365,6 +1365,22 @@ poster compares both models on the same data: `runs/logs/train_v11_model2.ps1`, 
 settings with `--models model2_aug`, runs v11_model2 (seed 0) and v11_model2_seed1 (seed 1). This
 was asked for before the result above was known.
 
+**Model 2 on version 11, result (2026-12-16, 03:20).** Both runs **crashed two epochs before the end**
+(seed 0 in epoch 39, seed 1 in epoch 38 of 40) when the PC ran out of memory at 02:53: the lab side
+experiments (`lab/`) were running next to the two training runs. The scores below are from the best
+checkpoints saved before the crash (epoch 37 and epoch 36). The learning rate was already close to
+0 there, so two more epochs would have changed little, but these are not full 40-epoch runs. They
+were not retrained, because version 11 had already failed its rule.
+
+| Model 2, version 11 | dev AP / found / false alarms | dev_mixed AP / found / false alarms |
+|---|---|---|
+| v11_model2 (seed 0, epoch 37) | 0.875 / 83.0% / 11 | 0.898 / 83.5% / 100 |
+| v11_model2_seed1 (epoch 36) | 0.895 / 84.4% / 9 | 0.865 / 80.6% / 127 |
+
+Two-run average over all 1,566 plates: 82.2% found, 123.5 false alarms (Model 1 on the same data:
+86.8% and 46). After the crash, Model 2 on version 10 (`runs/logs/train_v10_model2.ps1`) trains one
+seed at a time, with the same settings, to need half the memory.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
