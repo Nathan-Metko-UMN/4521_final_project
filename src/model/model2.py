@@ -26,14 +26,18 @@ class Model2(nn.Module):
         super().__init__()
         self.encoder = Encoder()
         self.neck = nn.Sequential(conv_bn_relu(256, 256), conv_bn_relu(256, 256))  # RF 87 -> 151 px
-        self.head = nn.Conv2d(256, NUM_OUT, 1)                                    # 16 x 26 x 26
+        self.head = nn.Conv2d(256, NUM_OUT, 1)                                    # 15 x 26 x 26
         init_head(self.head)
         self.cfg: dict[str, Any] = dict(w_prob=w_prob, w_noobj=w_noobj, w_corner=w_corner, w_color=w_color,
                         w_type=w_type, neighbors=neighbors, nms_iou=nms_iou)
 
     def forward(self, x):
-        _, _, f3 = self.encoder(x)
+        _, _, f3 = self.encoder(x) # 3 x 416 x 416 -> f3 (256 x 26 x 26), f1 and f2 are not used.
         return self.head(self.neck(f3))
+# neck: two conv_bn_relu(256, 256), each mixes cells with their neighbors -> still 256 x 26 x 26,
+# a cell now sees 151 px of the image instead of 87 px. 87 + 2*16 = 119, then 119 + 32 = 151
+# head: nn.Conv2d(256, NUM_OUT, 1) -> combines that cell's 256 values into 15 numbers -> 15 x 26 x 26.
+# If that cell were a plate what would the values be
 
     # ---- targets: the center cell (plus 2 nearest neighbors if enabled) is positive ----
     def targets(self, plates_list, img_size=IMG_SIZE):

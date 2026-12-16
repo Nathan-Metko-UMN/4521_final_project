@@ -41,7 +41,7 @@ class Model1(nn.Module):
         self.up2 = UpBlock(128, 64, 64)               # 64 x 104 x 104
         self.head = nn.Sequential(
             nn.Conv2d(64, 64, 3, padding=1), nn.ReLU(inplace=True),
-            nn.Conv2d(64, NUM_OUT, 1),                # 16 x 104 x 104
+            nn.Conv2d(64, NUM_OUT, 1),                # 15 x 104 x 104
         )
         init_head(self.head[-1])
         self.cfg: dict[str, Any] = dict(w_prob=w_prob, w_corner=w_corner, w_color=w_color, w_type=w_type,
@@ -49,10 +49,17 @@ class Model1(nn.Module):
                         reg_radius=reg_radius)
 
     def forward(self, x):
-        f1, f2, f3 = self.encoder(x)
-        d = self.up1(f3, f2)
+        f1, f2, f3 = self.encoder(x) # 3 x 416 x 416 -> f1 (64 x 104 x 104), f2 (128 x 52 x 52), f3 (256 x 26 x 26).
+        d = self.up1(f3, f2) 
+# f3 (256 x 26 x 26) up sampled to 256 × 52 × 52
+# contated with f2 128 × 52 × 52 resulting in -> 384 × 52 × 52, then convolutions -> 128 × 52 × 52
         d = self.up2(d, f1)
+# d (128 × 52 × 52) up sampled to 128 × 104 × 104
+# contated with f1 64 × 104 × 104 resulting in -> 192 × 104 × 104, then convolutions -> 64 × 104 × 104
         return self.head(d)
+# nn.Conv2d(64, 64, 3, padding=1), mix cells with their nebors ->
+# nn.ReLU make it non liniar -> nn.Conv2d(64, NUM_OUT, 1) -> combines that cell's 64 values into 15 numbers.
+# If that cell were a plate what would the values be
 
     # ---- targets: Gaussian blob per plate; regression targets around the center ----
     def targets(self, plates_list, img_size=IMG_SIZE):
