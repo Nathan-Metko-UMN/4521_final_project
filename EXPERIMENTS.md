@@ -1381,6 +1381,23 @@ Two-run average over all 1,566 plates: 82.2% found, 123.5 false alarms (Model 1 
 86.8% and 46). After the crash, Model 2 on version 10 (`runs/logs/train_v10_model2.ps1`) trains one
 seed at a time, with the same settings, to need half the memory.
 
+**Model 2 on version 10, result (2026-12-16, 05:22; asked for by the user, for the poster).** Same
+data and settings as Model 1 on version 10, with `--models model2_aug`. Two things differ from the
+other Model 2 runs, both only to save memory: the seeds ran one after the other, and each used 8
+image-loading processes instead of 12. Both runs stopped by themselves (no better validation loss
+for 6 epochs): seed 0 at epoch 34, keeping epoch 28; seed 1 at epoch 31, keeping epoch 25. Scored
+like every version (`--thresh 0.5 --unlabelled`, plates of our three types):
+
+| Model 2, version 10 | dev AP / found / false alarms | dev_mixed AP / found / false alarms |
+|---|---|---|
+| v10_model2 (seed 0) | 0.931 / 87.9% / 9 | 0.954 / 92.4% / 92 |
+| v10_model2_seed1 | 0.941 / 88.7% / 5 | 0.934 / 86.0% / 76 |
+
+Two-run average over all 1,566 plates: 89.1% found, 91 false alarms (Model 1 on the same data:
+92.4% and 52). Model 2 does much better on version 10 than on version 11 (82.2% found, 123.5 false
+alarms), the same order as for Model 1. The two seeds differ a lot on the mixed footage (92.4%
+against 86.0% found), so one run alone says little.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
