@@ -1146,6 +1146,13 @@ earlier `+unl` rows are round 1):
 Round 2 agrees with round 1: version 10 finds more plates than version 8 but has far more false
 alarms, and fails. Version 8 stays. The round 2 list is the one `--unlabelled` uses from now on.
 
+**Check by the user (2026-12-15).** Looking at the 34 picked by eye (`fa_v10_picked_<n>.jpg`, round 1
+numbering, redrawn with `--unlabelled --round1`), the user said 22, 23, 48, 49, 50, 53, 57, 59, 60, 61,
+62, 78, 80, 81, 83, 85 are not plates, and 21 is a plate but at too steep an angle. The round 2 judge
+said "no" to all 17 of these. Of the 17 the user did not name, the judge said plate to 12 (3, 4, 5,
+10–15, 18–20) and no to 5 (9, 24, 42, 43, 55). So the eye-picks were too generous and the fresh judge
+matches the user wherever both judged.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.

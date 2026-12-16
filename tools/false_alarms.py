@@ -7,6 +7,8 @@ Usage (from the project root):
     python tools/false_alarms.py --pair v9 v10 --unlabelled   # v10's new ones against v9 -> fa_v10_<n>.jpg
 
 --pair OLD NEW compares OLD with NEW and OLD_seed1 with NEW_seed1 (default v8 v9).
+Also writes figures/examples/fa_<NEW>.json: sheet number, run, frame and box of each one shown.
+--round1 with --unlabelled uses the round 1 list (the numbering of the first fa_v10 sheets, 2026-12-15).
 --pick 3,4,9 draws only those sheet numbers again, keeping their numbers -> fa_<NEW>_picked_<n>.jpg.
 --unlabelled leaves out boxes on the real plates the labels miss (unlabelled_plates.json, IoU >= 0.2),
 as tools/eval_real.py --unlabelled does, so only what the score counts is shown.
@@ -129,7 +131,8 @@ def main():
     runs = [r for pair in PAIRS for r in pair]
     nets = {run: E.load_model(classes["model1_aug"], run, "model1_aug", device) for run in runs}
     fas = {run: [] for run in runs}
-    extra = json.loads((E.REAL / "unlabelled_plates.json").read_text()) if "--unlabelled" in sys.argv else {}
+    lst = "unlabelled_plates_round1.json" if "--round1" in sys.argv else "unlabelled_plates.json"
+    extra = json.loads((E.REAL / lst).read_text()) if "--unlabelled" in sys.argv else {}
     on_extra = lambda q, key: any(float(shared.box_iou(shared.corners_to_boxes(torch.from_numpy(np.float32(q))[None]),
                                                        shared.corners_to_boxes(torch.from_numpy(np.float32(e))[None]))[0, 0]) >= 0.2
                                   for e in extra.get(key, []))
@@ -191,6 +194,9 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     n = COLS * ROWS
     numbered = list(enumerate(show, 1))
+    (out_dir / f"fa_{NEW}.json").write_text(json.dumps(
+        [dict(number=i, run=f["run"], frame=f["frame"], quad=f["q"].round(2).tolist(), place=f["place"])
+         for i, f in numbered], indent=1))
     name = f"fa_{NEW}"
     if "--pick" in sys.argv:
         pick = {int(v) for v in sys.argv[sys.argv.index("--pick") + 1].split(",")}
