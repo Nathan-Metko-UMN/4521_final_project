@@ -4,6 +4,12 @@ development footage, and which of v9's are new.
 Usage (from the project root):
     python tools/false_alarms.py                    # -> figures/examples/fa_v9_<n>.jpg + tables in the terminal
     python tools/false_alarms.py --no-reflections   # sheets without the floor reflections (REFLECTIONS below)
+    python tools/false_alarms.py --pair v9 v10 --unlabelled   # v10's new ones against v9 -> fa_v10_<n>.jpg
+
+--pair OLD NEW compares OLD with NEW and OLD_seed1 with NEW_seed1 (default v8 v9).
+--pick 3,4,9 draws only those sheet numbers again, keeping their numbers -> fa_<NEW>_picked_<n>.jpg.
+--unlabelled leaves out boxes on the real plates the labels miss (unlabelled_plates.json, IoU >= 0.2),
+as tools/eval_real.py --unlabelled does, so only what the score counts is shown.
 
 Development footage only (dev + dev_mixed), only images where every labelled plate is ours,
 confidence 0.5, matched exactly as tools/eval_real.py does (box IoU 0.5 from the corners; a box on
@@ -17,6 +23,7 @@ number / score; labelled plates are green if the same run found them, yellow if 
 if the plate is not ours (ignored); the cut-out is 4 false-alarm widths across (at least 90 px).
 The sheets show real frames: do not publish or commit them.
 """
+import json
 import sys
 from collections import Counter
 from pathlib import Path
@@ -28,7 +35,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eval_real as E  # noqa: E402
 
-PAIRS = [("v8", "v9"), ("v8_seed1", "v9_seed1")]
+_p = sys.argv.index("--pair") + 1 if "--pair" in sys.argv else None
+OLD, NEW = sys.argv[_p:_p + 2] if _p else ("v8", "v9")
+PAIRS = [(OLD, NEW), (OLD + "_seed1", NEW + "_seed1")]
 TH = 0.5
 SIDE, COLS, ROWS = 300, 5, 4
 # New v9 false alarms that are a robot's lights reflected on a shiny floor just below it. Picked by eye
@@ -120,6 +129,10 @@ def main():
     runs = [r for pair in PAIRS for r in pair]
     nets = {run: E.load_model(classes["model1_aug"], run, "model1_aug", device) for run in runs}
     fas = {run: [] for run in runs}
+    extra = json.loads((E.REAL / "unlabelled_plates.json").read_text()) if "--unlabelled" in sys.argv else {}
+    on_extra = lambda q, key: any(float(shared.box_iou(shared.corners_to_boxes(torch.from_numpy(np.float32(q))[None]),
+                                                       shared.corners_to_boxes(torch.from_numpy(np.float32(e))[None]))[0, 0]) >= 0.2
+                                  for e in extra.get(key, []))
     for split in ("dev", "dev_mixed"):
         for g in E.SPLITS[split]:
             names = [Path(p).stem for p in shared.ArmorDataset(str(E.REAL / g)).images]
@@ -137,6 +150,8 @@ def main():
                         bad, hit = false_alarms(shared, det, gt)
                         for d in bad:
                             q = det["corners"][d].cpu().numpy()
+                            if on_extra(q, f"{g}/{name}"):
+                                continue
                             if img is None:
                                 img = cv2.cvtColor((x.permute(1, 2, 0).numpy() * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
                             dist = where(q, gt)
@@ -166,18 +181,24 @@ def main():
         frames = Counter(f["frame"] for f in fas[new] if f["new"])
         print(f"  new ones fall in {len(frames)} frames; most in one frame: {frames.most_common(3)}")
 
-    show = sorted([dict(f, run=r) for r in ("v9", "v9_seed1") for f in fas[r] if f["new"]],
+    show = sorted([dict(f, run=r) for r in (NEW, NEW + "_seed1") for f in fas[r] if f["new"]],
                   key=lambda f: (f["place"], f["frame"], f["run"]))
     if "--no-reflections" in sys.argv:
         show = [f for f in show if (f["run"], f["frame"][-6:]) not in REFLECTIONS]
-    print(f"\nsheets: {len(show)} new v9 false alarms; in {sum(f['missed'] > 0 for f in show)} of them the same run "
+    print(f"\nsheets: {len(show)} new {NEW} false alarms; in {sum(f['missed'] > 0 for f in show)} of them the same run "
           f"also missed a labelled plate in that frame")
     out_dir = E.ROOT / "figures/examples"
     out_dir.mkdir(parents=True, exist_ok=True)
     n = COLS * ROWS
-    for page in range(-(-len(show) // n)):
+    numbered = list(enumerate(show, 1))
+    name = f"fa_{NEW}"
+    if "--pick" in sys.argv:
+        pick = {int(v) for v in sys.argv[sys.argv.index("--pick") + 1].split(",")}
+        numbered = [(i, f) for i, f in numbered if i in pick]
+        name += "_picked"
+    for page in range(-(-len(numbered) // n)):
         cells = []
-        for i, f in enumerate(show[page * n:(page + 1) * n], page * n + 1):
+        for i, f in numbered[page * n:(page + 1) * n]:
             top = np.full((56, SIDE, 3), 255, np.uint8)
             cv2.putText(top, f"{i}. {f['run']}  {f['colour']} {f['type']} {100 * f['score']:.0f}%  {f['width']:.0f}px",
                         (4, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (20, 20, 20), 1, cv2.LINE_AA)
@@ -185,7 +206,7 @@ def main():
             cv2.putText(top, f["place"], (4, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (130, 130, 130), 1, cv2.LINE_AA)
             cells.append(cv2.copyMakeBorder(np.vstack([top, f["cut"]]), 0, 6, 0, 6, cv2.BORDER_CONSTANT, value=(255,) * 3))
         cells += [np.full_like(cells[0], 255)] * (-len(cells) % COLS)
-        out = out_dir / f"fa_v9_{page + 1}.jpg"
+        out = out_dir / f"{name}_{page + 1}.jpg"
         cv2.imwrite(str(out), np.vstack([np.hstack(cells[i:i + COLS]) for i in range(0, len(cells), COLS)]), [cv2.IMWRITE_JPEG_QUALITY, 90])
         print("wrote", out.relative_to(E.ROOT))
 

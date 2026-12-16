@@ -1094,6 +1094,38 @@ only); even if every "beside" and "on/overlapping" one were, version 10 would st
 So the lit false alarms that came in with version 9's other changes (light bars, RFID, muzzle,
 loose plates, steep angles) are the remaining problem, not unlit plates.
 
+**Version 10's new false alarms, by eye (not blind).** `tools/false_alarms.py --pair v9 v10
+--unlabelled` draws the 86 false alarms v10 or v10_seed1 had that the v9 run of the same seed did
+not (`figures/examples/fa_v10_<n>.jpg`). Looked at with run names shown, about 34 look like real plates
+the labels miss (side plates nearly edge-on, a second plate beside the front one; `--pick` draws them
+again as `fa_v10_picked_<n>.jpg`), 11 are floor reflections, 18 are office things (faces, hands, bags,
+boxes), and 22 are arena lights, walls, dark patches and frame edges.
+
+### Unlabelled plates, round 2 (plan written 2026-12-15, after the version 10 result, before re-judging)
+
+**Why.** The round 1 list came from the false alarms of versions 8 and 9 only, so real plates that
+only version 10 finds still count against it (said in advance in the rule above). The judge of round 1
+(Claude) has now seen version 10's false alarms with run names and an opinion, so cannot judge them
+blind.
+
+**What.**
+1. Round 1 is kept as it was: `unlabelled_{candidates,verdicts,plates}_round1.*` in
+   data/real/robot_cameras, sheets in figures/unlabelled/round1/.
+2. `tools/unlabelled_plates.py collect` again, now over the false alarms of v8, v9 and v10 (both
+   seeds each), merged and shuffled the same way, sheets with numbers only.
+3. A fresh judge (a new agent with none of this conversation, told only the round 1 rule for what
+   counts as a plate, and allowed to open only the candidate sheets) judges every candidate, old and
+   new mixed together. Unsure counts as no, as in round 1.
+4. `decide` writes the new list. How often the two judges agree on the round 1 candidates is reported.
+5. v8, v9 and v10 (both seeds) are scored again with `--unlabelled` on dev + dev_mixed.
+
+**How it is read.** The round 1 result for version 10 (fails) stays recorded above. Round 2 is a
+second measure that treats all three versions the same; it is reported beside round 1, comparing
+version 10 with version 8 under the same list: AP at least version 8's minus 0.01, plates found more
+than version 8's, false alarms no more than version 8's. This comparison was written after seeing
+round 1, so it is weaker evidence than a rule written before training; which model to freeze stays
+the user's decision.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
