@@ -10,7 +10,7 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | Image generator, all effects explained at the top | `image_generation.py` |
 | Light bar glow and exposure | `tools/add_glow.py` |
 | Try a model on your own images, videos or webcam | `detect.py`, or drop files on `detect.bat` |
-| Watch our models and the open-source detectors side by side on one video or webcam | `python -I compare.py clip.mp4`, or drop a video on `compare.bat` (a look, not a score: videos have no labels). `python -I compare.py build` makes TensorRT engines once (`runs/engines/`, code in `tools/trt_engine.py`) |
+| Watch our models and the open-source detectors side by side on one video or webcam | `python -I compare.py clip.mp4`, or drop a video on `compare.bat` (a look, not a score: videos have no labels). Every model is given the same reduced picture, 416 px on its longer side by default, so a larger input size is not an advantage (`--native` turns that off). The default tiles include the lab's three models where `lab/` exists (`lab_v10bias`, `lab_ft`, `lab_student`). `python -I compare.py build` makes TensorRT engines once (`runs/engines/`, code in `tools/trt_engine.py`) |
 | See how each model finds a plate, step by step, on one picture | `python tools/show_heatmap.py` (Model 1, large figure with titles), `python tools/show_encoder.py` (the encoder), `python tools/poster_steps.py` (both models, drawn at poster size into `Report_Poster/figures/steps_model1.png` and `steps_model2.png`; an illustration on a synthetic picture, not a score) |
 | Poster charts (losses, synthetic vs real, confusion matrices, every data version, fine-tuning) | `python tools/poster_figures.py <chart>`; the list of charts and what each is drawn from is at the top of the tool |
 | Draw synthetic pictures with their labels on them (poster) | `python tools/poster_labelled.py` writes `Report_Poster/figures/labelled_grid.png`; the rule that picks the pictures is at the top of the tool |
@@ -1610,3 +1610,53 @@ $py = ".\.venv\Scripts\python.exe"
 # leave-one-out runs: start, or continue after an interruption
 & $py tools\ablation.py
 ```
+
+## compare.py: every model gets the same detail (2026-12-16, 17:05, at the user's request)
+
+The user: "make it so the different input size does not make certain models seem better than others. They
+should all get the same amount of info somehow."
+
+- The problem: each network resized the original frame to its own input size (ours 416, the open-source ones
+  416 to 768). A far plate then has almost twice as many pixels across in a 768 network as in ours.
+- The change (`compare.py` only): each frame is reduced once so that its longer side is `--detail` pixels
+  (default: the smallest input among the chosen models, 416 with ours in the list), and that one reduced
+  picture goes to every model. Larger networks enlarge it again, which adds no detail. Corners are scaled back
+  to the original frame for drawing. The bottom line of the picture says what the models were given.
+  `--native` gives the old behaviour.
+- Our models are not affected: the reduction is the same one `letterbox()` in `src/model/shared.py` does.
+  Check on 12 development frames of 5 different sizes: versions 8 and 10 give the same plates, scores and
+  corners both ways (largest difference 0.0000). SZU 0526 (640 input) went from 15 plates to 13, and HEBUST
+  c2psa 768 kept its 12 with corners moved by up to 5.6 px.
+- What this does not make fair: a network trained on sharp 640 or 768 pictures now gets a softer, enlarged
+  picture it was not trained on, so it may do worse than it would at the same true resolution. And this is
+  still a look, not a score. The scored comparison (`tools/sota_compare.py`, the tables above) is unchanged:
+  there every model resizes the original frame itself, as its own repository does.
+
+## compare.py: the lab's three models added (2026-12-16, 17:09, at the user's request)
+
+The user: "can you add the best lab models into here as well."
+
+- Added the three final candidates of the side experiment (`lab/final/CANDIDATES.md`) as models `compare.py`
+  can show. They are in the default list, so the window now has nine tiles: our v8 and v10, the three lab
+  models, four open-source detectors.
+
+  | Name | What it is | Trained on |
+  |---|---|---|
+  | `lab_v10bias` | version 10 with its plate bias lowered by 0.30 (= v10 at threshold 0.574) | synthetic only; the amount was chosen on real development footage |
+  | `lab_ft` | Model 1 fine-tuned (`lab/finetune/ckpt/r5_syn_v8s1_s0/last.pt`) | real development footage |
+  | `lab_student` | slim student L, 0.74 million weights (`lab/student/ckpt/ft1/l_nokd.pt`) | real development footage |
+
+- `lab/` is not in git, so the names are only offered where the weight files exist; elsewhere they are left
+  out of the default list and `list` says they are missing.
+- Read the tiles with this in mind: `lab_ft` and `lab_student` have seen the development recordings. On a
+  clip from those they are not being tested, only our synthetic-only models and the open-source ones are.
+  A recording none of them saw is the fair look.
+- They run at full precision here (TensorRT engines built with `build --models lab_v10bias lab_ft
+  lab_student`). The lab's speed claim was about 8-bit OpenVINO versions on the CPU, so the times on the
+  tiles are not the lab's times.
+- Checks: each engine against its original network on 20 synthetic pictures: same plates on 20 of 20, corners
+  within 0.07 px, scores within 0.002 (`runs/engines/build_log.txt`). `lab_v10bias` gives exactly v10's plates
+  with the scores moved down by 0.30 (logit) on 40 of 40 development frames. One development picture run end
+  to end with all nine tiles.
+- This is a viewing tool. Nothing here changes the project's frozen model or the poster, and the lab's test
+  numbers are not used.

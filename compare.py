@@ -14,10 +14,14 @@ On Windows you can also drop a video on compare.bat, or double-click it for the 
 
 Options:
     --models v8 v10 szu_0526 ...   which models, in tile order. Default: our two best models trained on
-                                   synthetic images only (v8 = the frozen model, v10) and four strong
-                                   open-source detectors that can run as TensorRT engines (SZU 0526,
+                                   synthetic images only (v8 = the frozen model, v10), the lab's three
+                                   models if the lab folder is on this PC (see "Lab models"), and four
+                                   strong open-source detectors that can run as TensorRT engines (SZU 0526,
                                    SZU 2026 v8n, HEBUST c2psa 768, SZU 0708). Ours = any folder under runs/.
     --conf 0.5         lowest confidence to draw, the same for every model
+    --detail 416       longer side, in pixels, of the picture every model is given (see "Same detail").
+                       Default: the smallest input size among the chosen models
+    --native           every model resizes the original frame to its own input size instead
     --deployed         open-source models use the threshold their own repository uses instead
     --no-trt           do not use TensorRT engines: ours on the graphics card with PyTorch, the
                        open-source models on the CPU with OpenVINO, as in tools/sota_compare.py
@@ -36,6 +40,17 @@ Keys in the window:
 Colours: blue, red, grey for an unlit plate, purple. Text: plate type and confidence. "other" is a
 plate type outside this project (not sentry, 1 or 3); only the open-source models can say that.
 
+Same detail for every model: the networks take different input sizes (ours 416 x 416, the open-source
+ones 416 to 768). If each resized the original frame itself, a 768 network would see a far plate with
+almost twice as many pixels across as a 416 network, and would look better for that reason alone. So
+by default the frame is first reduced once, so that its longer side is --detail pixels, and that same
+reduced picture goes to every model. A larger network enlarges it again to its own input size, but
+enlarging adds no detail. The reduction is the one src/model/shared.py does (same rounding, same
+interpolation), so our models get exactly the input they get everywhere else in the project. The
+tiles still show the original frame; the bottom line says what the models were given. Two limits:
+a network trained on sharp 640 or 768 pictures now gets a softer, enlarged one, which it was not
+trained on; and a frame already smaller than --detail is not enlarged. --native gives the old way.
+
 TensorRT engines: `build` compiles each network for this graphics card (half precision) into
 runs/engines/<name>.engine, a few minutes per model, once. After that every model with an engine runs
 on the graphics card; the tile says TRT. Four open-source models come only as OpenVINO files
@@ -47,6 +62,18 @@ The times are a rough guide only: all models run at the same moment and share th
 the processor. Measured speeds are in lab/final/RESULT.md. The counts printed at the end are counts,
 not accuracy: a video has no labels.
 
+Lab models: the three final candidates of the side experiment in lab/ (lab/final/CANDIDATES.md). The
+lab folder is not in git, so they are only offered where their weight files exist.
+    lab_v10bias   version 10 with its plate bias lowered by 0.30 (the same as v10 at threshold 0.574).
+                  Trained on synthetic images only; the amount was chosen on real development footage.
+    lab_ft        Model 1 fine-tuned on real development footage (the lab's primary candidate).
+    lab_student   the slim student L: a smaller network (0.74 million weights), also fine-tuned on real
+                  development footage.
+lab_ft and lab_student have been trained on real frames. On a clip from the development recordings they
+are looking at footage they have seen, so only a recording none of the models saw is a fair look. They
+run here at full precision; the lab timed 8-bit OpenVINO versions on the CPU, so the times on the
+tiles are not the lab's times.
+
 How it works: the models and their pre- and post-processing come unchanged from tools/sota_compare.py
 (MODELS for the open-source ones, Ours for a folder under runs/). No code from the downloaded
 repositories is run.
@@ -54,6 +81,7 @@ repositories is run.
 import argparse
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -71,7 +99,13 @@ import detect  # noqa: E402
 import sota_compare as S  # noqa: E402
 import trt_engine as T  # noqa: E402
 
-DEFAULT = ["v8", "v10", "szu_0526", "szu26_v8n", "praysky_c2psa_768", "szu_0708"]      # all six can run as TensorRT engines
+DEFAULT = ["v8", "v10", "lab_v10bias", "lab_ft", "lab_student",       # lab ones are left out where their files are missing
+           "szu_0526", "szu26_v8n", "praysky_c2psa_768", "szu_0708"]  # all can run as TensorRT engines
+LAB = {   # the side experiment's final candidates: name -> (label on the tile, network, weights file). See "Lab models".
+    "lab_v10bias": ("lab: v10 + plate bias (synthetic only)", "model1_aug", "lab/surgery/ckpt/v10_platebias_m030.pt"),
+    "lab_ft": ("lab: Model 1 fine-tuned on real frames", "model1_aug", "lab/finetune/ckpt/r5_syn_v8s1_s0/last.pt"),
+    "lab_student": ("lab: slim student L (real frames)", "student_l", "lab/student/ckpt/ft1/l_nokd.pt"),
+}
 COLORS = ["blue", "red", "grey", "purple"]                    # colour ids as tools/sota_compare.py returns them
 TYPES = {0: "sentry", 1: "1", 2: "3"}                         # every other id is a plate type outside the project
 BGR = {"blue": (255, 170, 0), "red": (40, 40, 255), "grey": (235, 235, 235), "purple": (255, 70, 220)}
@@ -101,6 +135,30 @@ def compile_net(path):
 S.compile_ov = compile_net
 
 
+class LabModel(S.Ours):
+    """One of the lab's networks. Input, output and decoding are our Model 1's, so everything else is
+    tools/sota_compare.py's Ours; only the weights (and for the student the network) come from lab/."""
+
+    def __init__(self, name):
+        _, arch, file = LAB[name]
+        self.shared, classes = S.E.load_version("regular")
+        self.dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        weights = torch.load(ROOT / file, map_location="cpu")
+        if arch == "student_l":                               # the student's network is defined in lab/student/archs.py
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("lab_student_archs", ROOT / "lab/student/archs.py")
+            archs = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(archs)
+            net = archs.build("l", rep=any(k.endswith(".bn1.weight") for k in weights))   # with or without extra training branches
+        else:
+            net = classes[arch]()
+        net.load_state_dict(weights)
+        net = net.eval()
+        if arch == "student_l":
+            net.fuse()                                        # fold its extra training branches: same output, less work
+        self.net = net.to(self.dev)
+
+
 class Entry:
     """One model: how to call it, its label and its running totals."""
 
@@ -109,7 +167,7 @@ class Entry:
         self.name = name
         self.ours, self.why = is_ours(name), ""
         if self.ours:
-            self.model = S.Ours(name)
+            self.model = LabModel(name) if name in LAB else S.Ours(name)
             if device == "cpu" and self.model.dev.type != "cpu":
                 self.model.net.to("cpu")
                 self.model.dev = torch.device("cpu")
@@ -117,13 +175,18 @@ class Entry:
             if self.backend == "cuda" and (trt == "build" or (trt == "use" and (T.ENGINES / f"{name}.engine").exists())):
                 self.model.net = T.OursEngine(self.model.net, name, S.Ours.size)
                 self.backend = "TRT"
-            kind = "Model 2" if S.E.trained_model(name) == "model2_aug" else "Model 1"
-            self.label = f"ours {name} ({kind})"
+            if name in LAB:
+                self.label = LAB[name][0]
+            else:
+                kind = "Model 2" if S.E.trained_model(name) == "model2_aug" else "Model 1"
+                self.label = f"ours {name} ({kind})"
         elif name in S.MODELS:
             NET.update(trt=trt, name=name, used="CPU", why="not a network")
             self.model = S.MODELS[name]()
             self.backend, self.why = NET["used"], NET["why"]
             self.label = S.INFO.get(name, (name,))[0]
+        elif name in LAB:
+            sys.exit(f"{name}: its weights are not on this PC ({LAB[name][2]}; the lab folder is not in git)")
         else:
             sys.exit(f"Unknown model: {name}\nTry: python -I compare.py list")
         self.own_conf = S.DEPLOYED.get(name) if deployed and not self.ours else None
@@ -144,13 +207,37 @@ class Entry:
                 for c, s, k, t in zip(corners, score, color, kind) if s >= conf]
 
 
+def input_side(name):
+    """The longer side of the model's own input in pixels (None: it takes the frame as it is)."""
+    if is_ours(name):
+        return S.Ours.size
+    digits = re.findall(r"\d+", S.INFO.get(name, ("", ""))[1])
+    return max(map(int, digits)) if digits else None
+
+
+def reduce_frame(frame, side):
+    """Reduce the frame so its longer side is `side` pixels, exactly as letterbox() in src/model/shared.py
+    does (same rounding, same interpolation). -> picture, scale. A frame that is already small is returned as is."""
+    h, w = frame.shape[:2]
+    s = min(side / h, side / w)
+    if s >= 1:
+        return frame, 1.0
+    return cv2.resize(frame, (round(w * s), round(h * s)), interpolation=cv2.INTER_LINEAR), s
+
+
 def is_ours(name):
+    """True for a folder under runs/ and for a lab model whose weights file is on this PC."""
+    if name in LAB:
+        return (ROOT / LAB[name][2]).exists()
     return any((ROOT / "runs" / name).glob("model*_aug_best.pt"))
 
 
 def list_models():
     ours = sorted(p.parent.name for p in (ROOT / "runs").glob("*/model*_aug_best.pt"))
     print("Ours (folders under runs/):\n  " + " ".join(ours))
+    print("Lab (side experiment, lab/):")
+    for name, (label, _, file) in LAB.items():
+        print(f"  {name:20s} {label}" + ("" if is_ours(name) else f"   (not on this PC: {file})"))
     print("Open-source (tools/sota_compare.py):")
     for name in S.MODELS:
         if not is_ours(name):
@@ -161,7 +248,7 @@ def list_models():
 
 def build_engines(names):
     """Make the missing engines, then check each one against the original network on synthetic pictures."""
-    names = names or BUILD_OURS + [n for n in S.MODELS if not is_ours(n)]
+    names = names or BUILD_OURS + [n for n in LAB if is_ours(n)] + [n for n in S.MODELS if not is_ours(n)]
     pictures = [detect.read_image(p) for p in sorted((ROOT / "data/synth8/val/images").glob("*.jpg"))[:20]]
     T.ENGINES.mkdir(parents=True, exist_ok=True)
     log = (T.ENGINES / "build_log.txt").open("a", encoding="utf-8")
@@ -279,6 +366,9 @@ class App:
         trt = "off" if args.no_trt or args.device == "cpu" or not torch.cuda.is_available() else "use"
         on_cpu = sum(not is_ours(n) and not (trt == "use" and (T.ENGINES / f"{n}.engine").exists()) for n in args.models)
         NET["threads"] = args.threads or max(2, (os.cpu_count() or 8) // 2 // max(on_cpu, 1))
+        sides = [x for x in map(input_side, args.models) if x]
+        self.detail = None if args.native else (args.detail or min(sides, default=S.Ours.size))
+        self.given = ""                                       # what the models were given, for the bottom line
         print("loading models ...", flush=True)
         self.entries = [Entry(n, args.device, args.deployed, trt) for n in args.models]
         for e in self.entries:
@@ -286,7 +376,13 @@ class App:
             why = ""
             if trt == "use" and e.backend != "TRT":
                 why = f"  ({e.why})" if not e.ours else "  (no engine built yet)"
-            print(f"  {e.name:20s} {how:16s} {e.label}{why}" + (f"  (own threshold {e.own_conf})" if e.own_conf else ""))
+            size = S.INFO.get(e.name, ("", "the frame as it is"))[1] if not e.ours else f"{S.Ours.size}"
+            print(f"  {e.name:20s} {how:16s} input {size:20s} {e.label}{why}" + (f"  (own threshold {e.own_conf})" if e.own_conf else ""))
+        if self.detail:
+            print(f"  same detail for all: every frame is reduced to {self.detail} px on its longer side before any model "
+                  "gets it (--native: each model resizes the original itself)")
+        else:
+            print("  --native: each model resizes the original frame to its own input size (larger inputs see more detail)")
         if trt == "use" and any(e.backend != "TRT" and (e.ours or e.why == "no engine built yet") for e in self.entries):
             print("  to build the missing engines: python -I compare.py build --models " + " ".join(
                 e.name for e in self.entries if e.backend != "TRT" and (e.ours or e.why == "no engine built yet")))
@@ -297,8 +393,12 @@ class App:
 
     def run_all(self, frame):
         """Every model on the same frame, all at once. -> results, times in ms (in the order of the models)."""
-        done = [f.result() for f in [self.pool.submit(e.run, frame) for e in self.entries]]
-        return [d[0] for d in done], [d[1] for d in done]
+        seen, s = reduce_frame(frame, self.detail) if self.detail else (frame, 1.0)
+        self.given = (f"all models given {seen.shape[1]} x {seen.shape[0]}" if self.detail
+                      else "native: each model resizes the original")
+        done = [f.result() for f in [self.pool.submit(e.run, seen) for e in self.entries]]
+        results = [(d[0][0] / s,) + d[0][1:] for d in done]   # corners back to the original frame's pixels
+        return results, [d[1] for d in done]
 
     def count(self, results, times):
         for e, result, ms in zip(self.entries, results, times):
@@ -307,7 +407,7 @@ class App:
             e.with_plate, e.plates = e.with_plate + bool(plates), e.plates + len(plates)
 
     def picture(self, frame, results, times, note):
-        return grid(frame, self.entries, results, times, self.conf, self.args.tile, f"{note}  conf {self.conf:.2f}")
+        return grid(frame, self.entries, results, times, self.conf, self.args.tile, f"{note}  conf {self.conf:.2f}  {self.given}")
 
     def show(self, make, wait=1):
         """Show make() and handle the keys. wait=0: stay until a key is pressed. make is called again
@@ -344,7 +444,7 @@ class App:
         if not self.entries[0].frames:
             return
         own = " (open-source models at their own thresholds)" if self.args.deployed else ""
-        print(f"\nFrames: {self.entries[0].frames}, confidence {self.conf:.2f}{own}. Counts, not accuracy (no labels); "
+        print(f"\nFrames: {self.entries[0].frames}, confidence {self.conf:.2f}{own}; {self.given}. Counts, not accuracy (no labels); "
               "times with all models running at once:")
         print(f"  {'model':40s} {'runs on':>8s} {'ms per frame':>12s} {'frames with a plate':>20s} {'plates per frame':>17s}")
         for e in self.entries:
@@ -468,6 +568,8 @@ def main():
     p.add_argument("--no-trt", action="store_true")
     p.add_argument("--conf", type=float, default=0.5)
     p.add_argument("--deployed", action="store_true")
+    p.add_argument("--detail", type=int)
+    p.add_argument("--native", action="store_true")
     p.add_argument("--device", choices=["auto", "cpu"], default="auto")
     p.add_argument("--threads", type=int)
     p.add_argument("--tile", type=int, default=640)
@@ -483,7 +585,7 @@ def main():
     if args.source == "build":
         build_engines(args.models)
         return
-    args.models = args.models or DEFAULT
+    args.models = args.models or [n for n in DEFAULT if n not in LAB or is_ours(n)]
     path = Path(args.source)
     camera = None if path.exists() else detect.pick_camera(args.source)
     if not path.exists() and camera is None:
