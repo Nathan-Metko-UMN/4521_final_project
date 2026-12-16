@@ -188,6 +188,7 @@ def match_frame(shared, det, gt, unlabelled=()):
             used.add(g)
             plates[g] = dict(score=float(det["score"][d]), color_ok=int(det["color"][d]) == int(gt[g, 0]),
                              type_ok=int(det["type"][d]) == int(gt[g, 1]),
+                             color_pred=int(det["color"][d]), type_pred=int(det["type"][d]),
                              corner_err=(dc[d] - gc[g]).norm(dim=1).numpy())
             dets.append((float(det["score"][d]), True))
         elif not any(not tested[g] and iou[d, g] >= 0.2 for g in range(len(gc))) and not (

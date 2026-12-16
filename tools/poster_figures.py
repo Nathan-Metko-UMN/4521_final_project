@@ -4,6 +4,9 @@ Usage (from the project root):
     .venv/Scripts/python.exe tools/poster_figures.py measure   # re-run the saved models on real dev footage -> runs/poster_real.json
     .venv/Scripts/python.exe tools/poster_figures.py losses    # -> Report_Poster/figures/loss_model1.png, loss_model2.png
     .venv/Scripts/python.exe tools/poster_figures.py bars      # -> Report_Poster/figures/bars_synth_vs_real.png
+    .venv/Scripts/python.exe tools/poster_figures.py confusion # -> Report_Poster/figures/confusion_{colour,type}_model{1,2}.png
+Add a data version to draw from other runs, e.g. `measure v11` then `bars v11`: Model 1 = runs/v11 and
+v11_seed1, Model 2 = runs/v11_model2 and v11_model2_seed1 (both must exist). The default is v7.
 
 Which runs: Model 1 = model1_aug, Model 2 = model2_aug, both trained on the same version 7 images
 with the same settings (runs v7, v7_seed1, v7_model2, v7_model2_seed1), so the two networks are
@@ -28,7 +31,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "Report_Poster/figures"
 REAL_FILE = ROOT / "runs/poster_real.json"
-RUNS = {"Model 1": ["v7", "v7_seed1"], "Model 2": ["v7_model2", "v7_model2_seed1"]}
+VERSION = sys.argv[2] if len(sys.argv) > 2 else "v7"
+RUNS = {"Model 1": [VERSION, f"{VERSION}_seed1"], "Model 2": [f"{VERSION}_model2", f"{VERSION}_model2_seed1"]}
+COLOR_LABELS, TYPE_LABELS = ["blue", "red", "unlit"], ["sentry", "1", "3"]      # model ids 0, 1, 2
 DPI = 200
 
 # colours, checked with the dataviz palette validator (colour-blind and normal-vision separation)
@@ -65,7 +70,7 @@ def measure():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out = json.loads(REAL_FILE.read_text()) if REAL_FILE.exists() else {}
     for run in sum(RUNS.values(), []):
-        if run in out:
+        if run in out and "color_pred" in out[run]["per_plate"][0]:      # older entries lack the predictions
             print(run, "already measured")
             continue
         name = ev.trained_model(run)
@@ -99,6 +104,7 @@ def measure():
                         color_acc=m["color_acc"], pck3=float(np.mean(errs <= 3)), corner_err_median=float(np.median(errs)),
                         per_plate=[dict(width=p["width"], score=p["score"], color=p["color"], type=p["type"],
                                         color_ok=p.get("color_ok"), type_ok=p.get("type_ok"),
+                                        color_pred=p.get("color_pred"), type_pred=p.get("type_pred"),
                                         corner_err=[float(e) for e in p["corner_err"]] if "corner_err" in p else None)
                                    for p in plates])
         print(f"{run}: plates {m['plates']}  F1 {m['f1']:.3f}  type {m['type_acc']:.3f}  PCK@3 {out[run]['pck3']:.3f}  (totals match stored scores)")
@@ -198,5 +204,55 @@ def bars():
         print(f"  {m:8s} {s:9s} {k:9s} {v:.3f}")
 
 
+# ---- confusion --------------------------------------------------------------------------------
+def confusion():
+    """One 3 x 3 matrix per model and task, on real footage, plates found only (confidence > 0.5).
+    Cell = % of the found plates of that true class given that predicted class, averaged over the
+    two runs; each row sums to 100. n = found plates of that class (average of the two runs)."""
+    plt = style()
+    real = json.loads(REAL_FILE.read_text())
+    OUT.mkdir(parents=True, exist_ok=True)
+    for m, runs in RUNS.items():
+        for key, names, word in (("color", COLOR_LABELS, "colour"), ("type", TYPE_LABELS, "type")):
+            k = len(names)
+            pct, found = [], np.zeros(k)
+            for r in runs:
+                recs = real[r]["per_plate"]
+                if "color_pred" not in recs[0]:
+                    sys.exit(f"{r}: no predictions stored, run `measure {VERSION}` first")
+                c = np.zeros((k, k))
+                for p in recs:
+                    if p["score"] > 0.5:
+                        c[p[key], p[f"{key}_pred"]] += 1
+                found += c.sum(1) / len(runs)
+                pct.append(100 * c / np.maximum(c.sum(1, keepdims=True), 1))
+            P = np.mean(pct, axis=0)
+            fig, ax = plt.subplots(figsize=(300 / 72, 300 / 72))
+            ax.imshow(P, cmap="Blues", vmin=0, vmax=100)
+            for i in range(k):
+                for j in range(k):
+                    v = P[i, j]
+                    txt = "-" if found[i] == 0 else "0" if v == 0 else "100" if v == 100 else f"{v:.1f}"
+                    ax.text(j, i, txt, ha="center", va="center", fontsize=21,
+                            color="white" if v > 55 else INK)
+            ax.set_xticks(range(k), names, fontsize=19)
+            ax.set_yticks(range(k), [f"{n}\nn={f:.0f}" for n, f in zip(names, found)], fontsize=17)
+            ax.tick_params(length=0)
+            for s in ax.spines.values():
+                s.set_visible(False)
+            ax.set_xlabel("predicted", fontsize=19, color=INK2)
+            ax.set_ylabel("true", fontsize=19, color=INK2)
+            fig.subplots_adjust(left=0.27, right=0.98, top=0.98, bottom=0.2)
+            f = OUT / f"confusion_{word}_{m.replace(' ', '').lower()}.png"
+            fig.savefig(f)
+            plt.close(fig)
+            print("wrote", f)
+            for n, row, cnt in zip(names, P, found):
+                print(f"  {m} {word:6s} true {n:6s} n={cnt:6.1f}  " + "  ".join(f"{v:5.1f}" for v in row))
+
+
 if __name__ == "__main__":
-    {"measure": measure, "losses": losses, "bars": bars}[sys.argv[1]]()
+    missing = [r for r in sum(RUNS.values(), []) if not (ROOT / "runs" / r / f"{json_name(r)}_best.pt").exists()]
+    if missing:
+        sys.exit(f"not trained yet: {', '.join(missing)}")
+    {"measure": measure, "losses": losses, "bars": bars, "confusion": confusion}[sys.argv[1]]()
