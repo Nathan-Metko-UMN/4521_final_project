@@ -1347,6 +1347,24 @@ The unlabelled list was made from the false alarms of versions 8, 9 and 10 only.
 unlabelled plate that version 11 finds still counts against it. If it fails, version 8 stays. The
 model is frozen on 2026-12-16 either way. Test footage is scored only after this decision.
 
+**Result (2026-12-16, 01:31).** Rows of `real_eval_log.csv` with `+unl_ours` from 01:30–01:31 on
+2026-12-16. Plates found is out of the 1,566 OURS plates (141 dev + 1,425 dev_mixed).
+
+| Two runs, average | Version 8 | Version 10 | Version 11 | Needed | Version 11 |
+|---|---|---|---|---|---|
+| Average AP | 0.953 | 0.969 | 0.944 | at least 0.943 | passes (just) |
+| Real plates found | 89.5% | 92.4% | 86.8% (87.8, 85.8) | more than 89.5% | **fails** |
+| Real false alarms | 27.5 | 52 | 46 (56, 36) | at most 27.5 | **fails** |
+
+Per run, dev / dev_mixed AP and false alarms: v11 0.941 / 1, 0.957 / 55; v11_seed1 0.924 / 2,
+0.954 / 34. Version 11 finds fewer plates than both version 8 and version 10 and raises more false
+alarms than version 8. It fails; version 8 stays under the rule.
+
+**Model 2 on version 11 (asked for by the user 2026-12-16, after Model 1 finished).** So that the
+poster compares both models on the same data: `runs/logs/train_v11_model2.ps1`, the same data and
+settings with `--models model2_aug`, runs v11_model2 (seed 0) and v11_model2_seed1 (seed 1). This
+was asked for before the result above was known.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
