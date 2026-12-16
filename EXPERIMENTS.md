@@ -1053,6 +1053,47 @@ The list of unlabelled plates was made from the false alarms of versions 8 and 9
 other unlabelled plate version 10 finds still counts against it: the test is, if anything, harder
 for version 10. If it fails, version 8 stays, and the model is frozen on 2026-12-16 either way.
 
+**Data as made.** Main set: 42,433 labelled plates, 8.2% unlit (version 9: 27.8%); 786 unlit plates
+dropped as unreadable (20 in the dark set, 24 in the black set). `tools/show_synth.py 10` draws
+12 training images and 27 kept against 27 dropped unlit plates (`figures/synth10/`). The contrast
+measure is rough: a few kept plates are blurs that pass because an edge or bright background sits
+inside the box, and a few dropped ones are readable plates just under 30. Both runs trained the full
+40 epochs (141 minutes each).
+
+**Result (2026-12-15): version 10 fails; version 8 stays.**
+
+| Two runs, average | Version 8 | Version 9 | Version 10 | Needed |
+|---|---|---|---|---|
+| Average AP | 0.943 | 0.962 | 0.960 | at least 0.933 |
+| Real plates found | 89.5% | 92.4% | 92.4% (94.0, 90.9) | more than 89.5% |
+| Real false alarms | 32 (34, 30) | 46.5 (45, 48) | **63.5 (54, 73)** | at most 32 |
+
+Per split (OURS, `--unlabelled`): v10 dev AP 0.957 / 13 false alarms, dev_mixed 0.975 / 41;
+v10_seed1 dev 0.939 / 10, dev_mixed 0.968 / 63.
+
+Where the false alarms are (same breakdown as for version 9; runs v8, v8_seed1 / v9, v9_seed1 /
+v10, v10_seed1):
+
+| | Version 8 | Version 9 | Version 10 |
+|---|---|---|---|
+| called unlit | 2, 0 | 5, 11 | 3, 2 |
+| called blue | 17, 22 | 27, 24 | 34, 47 |
+| called red | 15, 8 | 13, 13 | 17, 24 |
+| beside a plate | 7, 7 | 8, 7 | 12, 16 |
+| just above a plate | 1, 3 | 5, 5 | 13, 7 |
+| just below a plate | 14, 12 | 12, 23 | 17, 21 |
+| on / overlapping a plate | 2, 0 | 7, 4 | 2, 11 |
+| far from any plate | 10, 8 | 13, 9 | 10, 18 |
+
+What it shows: the unlit change did what it was meant to. False "unlit" plates fell from 8 a run
+to 2.5, the same as version 8, and plates found stayed at version 9's level. But false alarms
+called blue or red rose (blue 17–22 in version 8, 34–47 in version 10), in every place around the
+plates. The two seeds differ by 19, so part of the rise may be noise, but even the better run (54)
+is far over 32. Some may be real plates the list leaves out (it was made from versions 8 and 9
+only); even if every "beside" and "on/overlapping" one were, version 10 would still have about 43.
+So the lit false alarms that came in with version 9's other changes (light bars, RFID, muzzle,
+loose plates, steep angles) are the remaining problem, not unlit plates.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
