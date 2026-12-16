@@ -23,5 +23,12 @@ detections/
 # Upload for MSI (made by msi/pack.py)
 msi/*.tar
 
-# Real frames drawn for the poster (never commit real footage)
-Report_Poster/figures/real_frames/
+# Poster folder (deck, print PDF, figures, layout scripts): stays local, nothing in it is committed.
+# Several files contain real frames (never commit real footage).
+Report_Poster/
+
+# Scratch figures and contact sheets made while working (many show real frames)
+/figures/
+
+# Side experiment (weight lab): stays local, not part of the project record
+/lab/
