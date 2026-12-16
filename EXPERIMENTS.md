@@ -10,6 +10,10 @@ All training uses synthetic images only. Real frames are used only for scoring.
 | Image generator, all effects explained at the top | `image_generation.py` |
 | Light bar glow and exposure | `tools/add_glow.py` |
 | Try a model on your own images, videos or webcam | `detect.py`, or drop files on `detect.bat` |
+| Watch our models and the open-source detectors side by side on one video or webcam | `python -I compare.py clip.mp4`, or drop a video on `compare.bat` (a look, not a score: videos have no labels). `python -I compare.py build` makes TensorRT engines once (`runs/engines/`, code in `tools/trt_engine.py`) |
+| See how each model finds a plate, step by step, on one picture | `python tools/show_heatmap.py` (Model 1, large figure with titles), `python tools/show_encoder.py` (the encoder), `python tools/poster_steps.py` (both models, drawn at poster size into `Report_Poster/figures/steps_model1.png` and `steps_model2.png`; an illustration on a synthetic picture, not a score) |
+| Poster charts (losses, synthetic vs real, confusion matrices, every data version, fine-tuning) | `python tools/poster_figures.py <chart>`; the list of charts and what each is drawn from is at the top of the tool |
+| Draw synthetic pictures with their labels on them (poster) | `python tools/poster_labelled.py` writes `Report_Poster/figures/labelled_grid.png`; the rule that picks the pictures is at the top of the tool |
 | Training script | `tools/train_trial.py` |
 | Scoring on real footage, with the test rules at the top | `tools/eval_real.py` |
 | Colour, yaw and gap comparison | `tools/compare_yaw_color.py` |
@@ -1397,6 +1401,176 @@ Two-run average over all 1,566 plates: 89.1% found, 91 false alarms (Model 1 on 
 92.4% and 52). Model 2 does much better on version 10 than on version 11 (82.2% found, 123.5 false
 alarms), the same order as for Model 1. The two seeds differ a lot on the mixed footage (92.4%
 against 86.0% found), so one run alone says little.
+
+**Model 2 on version 8 (asked for by the user 2026-12-16, 12:30).** So that both models can be
+compared on version 8, the data the frozen Model 1 was trained on: `runs/logs/train_v8_model2.ps1`,
+the same data (synth8 + synth8_dark + synth8_black + synth8_empty) and settings as Model 1 on
+version 8 (40 epochs, early stop after 6, tilt 30), with `--models model2_aug`. Runs v8_model2
+(seed 0) and v8_model2_seed1 (seed 1), one after the other with 8 image-loading processes, as for
+Model 2 on version 10. Scored on development footage only. This is a comparison for the poster,
+not a choice: the frozen model stays Model 1 on version 8 whatever it shows.
+
+**Model 2 on version 8, result (2026-12-16, 13:13).** Both runs stopped by themselves, much earlier
+than on version 10: seed 0 at epoch 19, keeping epoch 13; seed 1 at epoch 21, keeping epoch 15
+(version 10: epochs 34 and 31). Model 2's validation loss jumps a lot from epoch to epoch, so the
+early stop (6 epochs without a better loss) can end a run that would still have improved; the rule
+was the same for every run and was not changed. Scored like every version:
+
+| Model 2, version 8 | dev AP / found / false alarms | dev_mixed AP / found / false alarms |
+|---|---|---|
+| v8_model2 (seed 0) | 0.850 / 76.6% / 6 | 0.903 / 81.2% / 50 |
+| v8_model2_seed1 | 0.887 / 80.1% / 6 | 0.898 / 80.6% / 67 |
+
+Two-run average over all 1,566 plates: 80.7% found, 64.5 false alarms, average AP 0.885 (Model 1
+on the same data: 89.5%, 27.5 and 0.953). Model 2 is behind Model 1 on every version tried (8, 10
+and 11), and by the most on version 8.
+
+## Poster uses version 10 (decided by the user, 2026-12-16, 14:45)
+
+The poster's charts, model walk-throughs and real-footage tiles are all drawn from the version 10
+runs: Model 1 = `v10`, `v10_seed1`; Model 2 = `v10_model2`, `v10_model2_seed1`. Before this the
+charts and tiles were version 7 and nothing was version 10. This does not change the frozen project
+model, which stays version 8 (version 10 failed its rule against it: more plates found, about twice
+the false alarms). Development footage only, as before; nothing new is scored for choosing anything.
+
+- `tools/poster_figures.py`, `tools/poster_frames.py` and `tools/poster_steps.py` now default to
+  `v10`. `measure` checks its totals against the stored scores of each run; runs from version 10 on
+  store the score with unlabelled plates skipped (`dev+unl`), so that is what they are checked
+  against. All four version 10 runs matched.
+- Charts redrawn (`measure`, `losses`, `bars`, `confusion`, `widths`): real F1 0.944 / 0.914, type
+  accuracy 0.995 / 0.990, PCK @ 3 px 0.914 / 0.867 (Model 1 / Model 2, two-run averages, 1,566 plates).
+  The version 7 files are kept in `Report_Poster/figures_v7/`.
+- Walk-through figures (`poster_steps.py`): synthetic validation picture `synth10/val/images/000577.jpg`,
+  picked so both models find the same plates and Model 2 has a duplicate proposal to remove.
+- Real-footage section (changed by the user, 15:00 and 15:20): four cases instead of nine tiles: correct
+  near, correct far, wrong colour, wrong type. Each row is the whole frame, not zoomed (user's request), then
+  the area around the plate with both models and the label drawn on, then a line of text. A white square on
+  the whole frame marks the zoomed area; that square is my addition (`PAIR_SQUARE` in `tools/poster_frames.py`,
+  set it to False for a bare frame). The zoomed area is moved to stay inside the frame, so a near plate can sit
+  off centre. Candidates per category are in `runs/poster_frame_sheets/v10/` (`poster_frames.py find`, then
+  `sheet`). The user picked by sheet and tile number: near = `correct_near_on_robot` 3, far = `correct_far` 32,
+  wrong colour = `fail_wrong_colour` 35, wrong type = `fail_wrong_type` 1 (`PAIRS["v10"]`;
+  `poster_frames.py pairs` writes the pictures). The first near sheet was almost all one hand-held sentry
+  clip, so `correct_near_on_robot` was added (60 px or wider, that clip left out). The user judged none of the
+  blur and glare candidates to be real blur or glare.
+  `Report_Poster/real_footage_pairs.ps1` puts the cases on the slides.
+- Labelled synthetic grid (15:30, asked for by the user): `tools/poster_labelled.py` draws validation pictures of
+  `data/synth10` with each label on them (outline and corner dots of the light-bar corners, colour and type as
+  text). Pictures are picked for variety by a fixed rule written at the top of the tool (1 to 3 labelled plates,
+  each 16 to 150 px wide; shuffled with seed 0; then the picture adding the most unseen colour + type pairs),
+  and the tool prints which files it used. `labelled_grid.png` (5 x 2, 900 pt) is on Layout B and Layout C,
+  `labelled_grid_4x4.png` (820 pt) on slide 1. Synthetic only, so it may be shared.
+- Layout C (slide 4, 15:30, asked for by the user: use the space left and right of the title, diagrams up and
+  smaller, plates table smaller, to make room for real frames with detections). Built from Layout B by
+  `Report_Poster/layout_c.ps1`; its header lists every move. The room made is a row across the bottom,
+  3384 x 200 pt. Where that room goes was my choice: each change frees height in a different column, and a
+  row along the bottom is the one place all of it adds up. The frames in it are a DRAFT:
+  `poster_frames.py strip` takes the first 11 of a seeded shuffle of the 1,078 development frames with a
+  plate of 20 px or wider, chosen without looking. `STRIP["v10"]` in the tool takes the user's own picks;
+  `runs/poster_frame_sheets/v10/whole_frames.jpg` numbers the first 60 of the same shuffle to pick from.
+  Several of them show people's faces; that is for the user to weigh before printing.
+- Outline style changed (15:45, user: with both models drawn the same way, Model 1 hid Model 2 wherever they
+  agreed). `draw_marks` in `tools/poster_frames.py` now draws Model 1 as a solid light blue line and Model 2 as
+  a dashed orange line on top, so an outline both models share alternates blue and orange. The label is four
+  white dots at its corners in the zoomed pictures, and is left off the row of whole frames. The candidate
+  sheets in `runs/poster_frame_sheets/v10/` made before this keep the old style until `sheet` is run again.
+- Row of real frames, robots only (15:45, user): `STRIP["v10"]` lists sheet numbers 1, 3, 5, 6, 8, 9, 14, 15,
+  17, 18, 19: the first 11 of the seeded shuffle whose plate is on a robot, judged by eye. Skipped: 2, 4, 7,
+  10, 11, 12, 13, 16 (plate held in a hand or stood on a desk). Both models are right on all 11.
+- `Report_Poster/layout_c_cleanup.ps1`: puts the new pictures on every slide, rewords the key lines, and tidies
+  section 2 of Layout C after the user rearranged it (table 620 pt wide, the five glow pictures in a column
+  beside it with a name each, captions on one line, nothing overlapping).
+- False detections marked (16:00, user: false detections are the largest problem on real footage, show one).
+  `poster_frames.py find` now marks every detection that is a false alarm, with the same rule the scoring uses
+  (`false_dets` mirrors `eval_real.match_frame`, including the unlabelled-plates list). Check: it counts 44 for
+  Model 1 and 101 for Model 2 in the two runs drawn, the same as those runs' recorded scores (the poster's 52
+  and 91 are the two-run averages). `poster_frames.py false` draws all 145 on one sheet, surest first
+  (`runs/poster_frame_sheets/v10/false_detections.jpg`, real frames, local only).
+- False-detection case on the poster (16:15): the user's pick, sheet number 22 (`mixed_seen/mixed_armor_000402`;
+  the sheet counts from 0). Model 2 outlines a red-lit part under the robot, between its two plates, as a red 3
+  (score 0.88); Model 1 has no false detection in that frame, and both models find the two real plates. It is
+  the fifth entry of `PAIRS["v10"]`; to use another, change the sheet number there, run `poster_frames.py pairs`,
+  then `Report_Poster/layout_c_false_swap.ps1` (it swaps the two pictures in place and rewords the row; edit its
+  text first). Before the user chose, the row showed number 13 (my pick: both models outlining a plate's
+  reflection in the floor as a red 1). Floor reflections are a common kind among the surest 60 (roughly 15 to
+  19 of them by eye); this was not counted over all 145, so nothing on the poster says "most".
+  The five whole frames also got a thin grey edge, because this frame's white wall ran into the white poster.
+- Layout C polish (16:00, user: apply their boxes and lines to the whole poster).
+  `Report_Poster/layout_c_polish.ps1` moves and restyles shapes in place (it does not rebuild the slide):
+  one line style everywhere (navy, 2 pt); upright lines between the four columns and a line above the row of
+  real frames; a line between the two model walk-throughs, above "3 Training" and above "5 On real footage";
+  boxes around the title, the glow pipeline and the conclusion. Section 5 now has five rows (near, far, false
+  detection, wrong color, wrong type) with 180 pt pictures. Spelling made American on that slide and in the
+  loss charts (color, center, labeled), plus "perform", "Blender", "a CNN that works on". Slides 1 and 3 were
+  left as they were. The notes slide's section 5 describes the five cases.
+- Results rearranged and two charts added (16:20, user: "put section 4 below 3 ... add the bar chart for
+  different data designs, and add references and whatever else"). `Report_Poster/layout_c_results.ps1` does it
+  in place on Layout C and prints every text change:
+  - Column 3 is now 2 Synthetic data, 3 Training, 4 Synthetic vs real. The loss charts and the bar chart are
+    redrawn small with text sized for it (`poster_figures.py losses compact`, `bars compact`; the full-size
+    files are untouched), and the confusion matrices are 180 pt. A line under the section 4 header says what
+    "real" is: 1,348 development frames, 1,566 plates, none used for training.
+  - Column 4 is now 5 On real footage, 6 What in the data mattered, Conclusion, References.
+  - **Versions chart** (`poster_figures.py versions`, `versions.png`): Model 1 on every data version, scored the
+    same way as the poster's other real numbers (development footage, our three types only, boxes on unlabelled
+    real plates skipped, confidence 0.5). For this the runs of versions 1 to 7 were scored once more with
+    `eval_real.py score --run <run> --split dev --models <model> --unlabelled` and `--split dev_mixed`
+    (`regular`, `v2_all`, `v3`, `v4`, `v5`, `v6` with `model1`; `v6_long`, `v6_long_seed1`, `v7`, `v7_seed1` with
+    `model1_aug`). Development footage only, nothing was chosen with these scores; they are in
+    `real_eval_log.csv`. Check: version 10 comes out as F1 0.944, 92.4% found, 52 false alarms, the poster's
+    numbers, and version 8 as 89.5% and 27.5.
+
+    | Version | Training | F1 | Found | False alarms |
+    |---|---|---|---|---|
+    | 1 | 10 epochs | 0.633 | 50.4% | 142 |
+    | 2 | 10 epochs | 0.738 | 74.7% | 436 |
+    | 3 | 10 epochs | 0.812 | 74.6% | 144 |
+    | 4 | 10 epochs | 0.837 | 77.7% | 124 |
+    | 5 | 10 epochs | 0.808 | 74.1% | 144 |
+    | 6 | 10 epochs | 0.858 | 79.3% | 86 |
+    | 6 (`v6_long`) | up to 40 epochs, random color and scale changes | 0.921 (0.922, 0.919) | 89.5% | 78 |
+    | 7 | same, plus random tilt | 0.928 (0.926, 0.929) | 90.8% | 78.5 |
+    | 8 | same | 0.936 (0.937, 0.934) | 89.5% | 27.5 |
+    | 9 | same | 0.947 (0.953, 0.941) | 92.4% | 42.5 |
+    | 10 | same | 0.944 (0.955, 0.933) | 92.4% | 52 |
+    | 11 | same | 0.915 (0.918, 0.912) | 86.8% | 46 |
+
+    How to read it: the training recipe changed once, so the chart has two groups with version 6 in both. The
+    step 0.858 to 0.921 is the recipe; every other step is the data. Versions 1 to 5 and the 10-epoch version 6
+    are single runs, so their small differences are not certain.
+  - **Fine-tuning chart** (`poster_figures.py finetune`, `finetune.png`): plates found by Model 1 on mixed_new,
+    read from `results/finetune_real.md` (two-run averages): synthetic only (version 10) 93.1%, real only 88.8%,
+    synthetic then real 97.1%. This is test footage and the only test number on the poster; its title says so.
+    Nothing new was scored for it.
+  - Conclusion: the user's four bullets each got their number in brackets, two empty lines at the end were
+    removed, and one bullet was added ("Data design alone took real F1 from 0.63 to 0.86": versions 1 to 6,
+    same training). Title: "Robomaster" is now "RoboMaster".
+  - References: CenterNet, YOLOv1, focal loss, COCO, Indoor67, Blender, and the two sources of the real footage.
+    They run as one paragraph at 17 pt because seven separate lines did not fit.
+  - Notes slide: new block "6 What in the data mattered".
+- Plate-color theme (16:30, user: recolor the model diagrams and color the title box "in the theme of these
+  plate colors red / blue / the ARC robotics style"). `Report_Poster/layout_c_theme.ps1`, Layout C only:
+  - Diagrams and their legend: encoder (same in both models) is blue, decoder / neck and head (the parts that
+    differ) red, input and output grey, header bars the plate's body color. Before: purple, green, grey.
+    The colors are taken from the rendered plates in `Report_Poster/random_assets/all plates`.
+  - Title: three tries. A dark plate-body box with a light bar at each end, then a pale blue and red swirl
+    (16:35); the user liked neither ("it looks bad") and asked for "a simple one color background with a fading
+    gradient on the edge (grey)" (16:37). Now the user's own box ("C box title") has a plain light grey fill
+    (`E2E4E7`), no outline and PowerPoint's soft edge (28 pt), with black text. The bars, the swirl picture and
+    the tool that drew it are deleted. To change it by hand: Format Shape > Fill (the grey) and Effects > Soft
+    Edges (the width of the fade). The title is 72 pt and the subtitle 54 pt (they were 78 and 58 and reached
+    the edges of the block).
+    Then the user asked to "remove it and add back the box": the grey fill and soft edge are off and the box is the
+    plain outlined one again (no fill, 2 pt navy outline copied from the conclusion box). This is how it stands.
+  - Notes slide, section 1: "purple" and "green" reworded to "blue" and "red".
+  - One thing to know: elsewhere on the poster light blue means Model 1 and orange means Model 2. In the
+    diagrams blue and red mean encoder and decoder, in both models.
+- Print file: `Report_Poster/export_poster_pdf.ps1` exports the "Layout C" slide of the open deck as
+  `Report_Poster/poster_48x36in.pdf` (one page, 48 x 36 in, fonts embedded, pictures at about 200 dots per inch,
+  no author properties). Checked by rendering the PDF: it matches the slide. Rerun it after any edit to the slide.
+  The PDF contains real frames, so it stays local and is not committed.
+- Slides: `Report_Poster/swap_figures.ps1` replaced the charts on both poster slides of the mockup;
+  `Report_Poster/layout_b.ps1` built slide 3 ("Layout B", the layout with the model explanations).
 
 ## Rules from here on
 
