@@ -1214,6 +1214,22 @@ ours, then 7 external models side by side, most-agreed spots first.
 - Ours only, looked at on sheet 8: lights, bright strips and dim specks with no plate. These are the
   false alarms no team's real-trained model makes.
 
+## Version 10 fine-tuned on real footage (plan written 2026-12-15, before training)
+
+**Question (the user's).** How much does a little real footage improve version 10, and does it close
+the gap to version 8's fine-tuned runs? A side test like "Fine-tuning on real footage" above. It does
+not change the synthetic-only result.
+
+**Exactly the ft_v8 recipe**, nothing changed:
+- real train / val sets of `data/real/finetune/` as they are (1,084 / 178 images, development footage only)
+- `ft_v10` starts from `runs/v10`, seed 0; `ft_v10_seed1` from `runs/v10_seed1`, seed 1
+- lr 0.0003, up to 30 epochs, stop after 8 without a better val loss, Model 1 Aug changes with tilt 30
+- the only difference is `--workers 4`, as for the real_only runs (same data, fewer loading processes)
+
+**Scored** with `tools/finetune_real.py score` on QDU, mixed_new and GKD (test footage, never trained
+on), with all earlier runs in the same table: v8, ft_v8, real_only, v10, ft_v10 (two seeds each). AP,
+found and false alarms at confidence 0.5. Nothing is changed after seeing these scores.
+
 ## Rules from here on
 
 1. Leave-one-out results explain version 3. They do not change it.
