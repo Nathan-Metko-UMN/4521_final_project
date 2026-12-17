@@ -1683,3 +1683,14 @@ The user ran `compare.py` on their laptop (Intel Core Ultra 9 288V, Intel Arc 14
 - Also new: `tools/pack_compare.py` packs the weight files `compare.py` needs into three zips for a second
   PC (they are not in git): our v8 and v10, the lab's three models, the four open-source defaults. Tested by
   unpacking into a fresh clone and running all nine tiles.
+- Follow-up (18:03): on the laptop the open-source models moved to the Arc chip (22 to 31 ms each, 5.5 frames
+  per second in all), but our five still ran in PyTorch ("cpu", about 180 ms): converting them to OpenVINO
+  at start-up had failed there. The reason was not visible from the desktop. Fix that does not depend on it:
+  our networks are now read from OpenVINO files, `runs/openvino/<name>_<fingerprint of the weights>.xml`
+  and `.bin` (half-precision weights). `tools/pack_compare.py` makes them on the desktop and packs them as a
+  fourth zip, so the laptop does no conversion. If a file is missing, `compare.py` still makes it, now with
+  a second route (by way of an ONNX file) if the first fails, and the start-up list says in capitals when a
+  model is left in PyTorch and why. Checks: our five models from these files against PyTorch on 20 synthetic
+  pictures: same plates on 20 of 20, corners within 0.015 px on the processor and 0.12 px on the graphics
+  chip; a fresh copy of the repository with the four zips unpacked and conversion switched off brings all
+  five up on OpenVINO; the desktop's normal run (NVIDIA card) is unchanged.

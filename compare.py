@@ -53,8 +53,10 @@ tiles still show the original frame; the bottom line says what the models were g
 a network trained on sharp 640 or 768 pictures now gets a softer, enlarged one, which it was not
 trained on; and a frame already smaller than --detail is not enlarged. --native gives the old way.
 
-Without an NVIDIA card (a laptop): every model runs through OpenVINO, ours included (our networks are
-converted when the program starts; the results differ from PyTorch only by rounding). If the PC has an
+Without an NVIDIA card (a laptop): every model runs through OpenVINO, ours included (read from
+runs/openvino/, or converted from PyTorch on the first start if the files are not there; the results
+differ from PyTorch only by rounding). A tile that says "cpu" in small letters is one of our models
+still in PyTorch: the start-up list says why OpenVINO was not used. If the PC has an
 Intel graphics chip, OpenVINO uses it and the tile says "OV GPU"; otherwise the processor, one thread
 per model so they do not fight over the cores. The first start on a graphics chip takes a minute or
 two while OpenVINO prepares each network; that is saved in runs/openvino_cache and later starts are
@@ -89,6 +91,7 @@ How it works: the models and their pre- and post-processing come unchanged from 
 repositories is run.
 """
 import argparse
+import hashlib
 import math
 import os
 import re
@@ -124,6 +127,7 @@ WINDOW = "Compare models"
 BUILD_OURS = ["v8", "v10", "v8_model2", "v10_model2"]         # engines `build` makes for our runs if no --models is given
 SMALL_NETS = {"tiny_resnet", "mlp"}                           # number classifiers called once per plate: left on the CPU
 NET = dict(threads=4, trt="off", name="", used="CPU", device="CPU", why="", ours_ov=False)   # how the next network is loaded
+OV_OURS = ROOT / "runs" / "openvino"                          # our networks as OpenVINO files (see OursOpenVINO)
 OV_CACHE = ROOT / "runs" / "openvino_cache"                   # networks prepared for a graphics chip, kept between starts
 
 
@@ -164,17 +168,42 @@ def ov_compile(model, small=False):
 
 class OursOpenVINO:
     """Stands in for one of our networks inside tools/sota_compare.py's Ours when there is no NVIDIA card:
-    OpenVINO computes the raw output, our own decode() turns it into plates as before."""
+    OpenVINO computes the raw output, our own decode() turns it into plates as before.
 
-    def __init__(self, net, size):
-        import warnings
+    The network is read from runs/openvino/<name>_<tag>.xml (tag = a fingerprint of the weights, so a
+    re-trained model never picks up an old file). If that file is missing it is made here from the
+    PyTorch network; tools/pack_compare.py also packs these files, so a second PC does not have to."""
+
+    def __init__(self, net, size, name):
         import openvino as ov
         self.net = net.cpu().float().eval()
-        with warnings.catch_warnings():                       # the conversion traces the network; PyTorch warns that tracing is old
+        tag = hashlib.sha1(b"".join(v.cpu().numpy().tobytes() for v in self.net.state_dict().values())).hexdigest()[:8]
+        xml = OV_OURS / f"{name}_{tag}.xml"
+        if not xml.exists():
+            OV_OURS.mkdir(parents=True, exist_ok=True)
+            ov.save_model(self.convert(size, xml.with_suffix(".onnx")), str(xml), compress_to_fp16=True)
+        self.run, self.used = ov_compile(ov.Core().read_model(str(xml)))
+
+    def convert(self, size, onnx):
+        """PyTorch network -> OpenVINO network. First OpenVINO's own converter; if that fails, by way of an ONNX file."""
+        import warnings
+        import openvino as ov
+        x = torch.zeros(1, 3, size, size)
+        with warnings.catch_warnings():                       # both ways trace the network; PyTorch warns that tracing is old
             warnings.simplefilter("ignore")
-            model = ov.convert_model(self.net, example_input=torch.zeros(1, 3, size, size))
+            try:
+                model = ov.convert_model(self.net, example_input=x)
+            except Exception as first:
+                try:
+                    torch.onnx.export(self.net, x, str(onnx), input_names=["x"], output_names=["out"], opset_version=17, dynamo=False)
+                    model = ov.Core().read_model(str(onnx))
+                except Exception as second:
+                    raise RuntimeError(f"could not convert the network: {str(first).splitlines()[0][:70]} / "
+                                       f"{str(second).splitlines()[0][:70]}") from second
+                finally:
+                    onnx.unlink(missing_ok=True)
         model.reshape([1, 3, size, size])
-        self.run, self.used = ov_compile(model)
+        return model
 
     def __call__(self, x):
         return torch.from_numpy(np.array(self.run(x.cpu().numpy())[0]))
@@ -250,7 +279,7 @@ class Entry:
             elif self.backend == "cpu" and NET["ours_ov"]:
                 NET["why"] = ""
                 try:
-                    self.model.net = OursOpenVINO(self.model.net, S.Ours.size)
+                    self.model.net = OursOpenVINO(self.model.net, S.Ours.size, name)
                     self.backend, self.why = self.model.net.used, NET["why"]
                 except Exception as e:                        # OpenVINO missing or the conversion failed: PyTorch as before
                     self.why = f"OpenVINO not used: {str(e).splitlines()[0][:90]}"
@@ -473,6 +502,9 @@ class App:
                   "gets it (--native: each model resizes the original itself)")
         else:
             print("  --native: each model resizes the original frame to its own input size (larger inputs see more detail)")
+        if any(e.ours and e.backend == "cpu" for e in self.entries):
+            print("  SLOW: some of our models are in plain PyTorch on the processor (\"cpu\" above). The reason is in brackets "
+                  "on their lines. The ready-made OpenVINO files (runs/openvino, zip 4 of tools/pack_compare.py) avoid the conversion.")
         if trt == "use" and any(e.backend != "TRT" and (e.ours or e.why == "no engine built yet") for e in self.entries):
             print("  to build the missing engines: python -I compare.py build --models " + " ".join(
                 e.name for e in self.entries if e.backend != "TRT" and (e.ours or e.why == "no engine built yet")))
